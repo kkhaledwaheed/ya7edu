@@ -107,7 +107,7 @@ export default function AdminInstructorsPage() {
   });
 
   // إضافة معلم جديد
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newEmail.trim()) {
       alert('يرجى ملء اسم المعلم والبريد الإلكتروني.');
@@ -135,7 +135,7 @@ export default function AdminInstructorsPage() {
       expiresAt = targetDate.toISOString();
     }
 
-    createInstructor({
+    const res = await createInstructor({
       name: newName,
       email: newEmail,
       phone: newPhone,
@@ -147,8 +147,13 @@ export default function AdminInstructorsPage() {
       validityExpiresAt: expiresAt
     });
 
+    if (!res.success) {
+      alert(res.error || 'تعذر حفظ المعلم في قاعدة البيانات');
+      return;
+    }
+
     setCreateModalOpen(false);
-    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" بنجاح وتخصيص الصلاحيات المطلوبة!`);
+    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" وحفظه في قاعدة البيانات بنجاح!`);
     confetti({ particleCount: 90, spread: 60, origin: { y: 0.6 } });
 
     // إعادة تعيين الحقول
@@ -170,7 +175,7 @@ export default function AdminInstructorsPage() {
   };
 
   // حفظ التعديلات والتمديد
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedInstructorForEdit) return;
 
@@ -195,7 +200,7 @@ export default function AdminInstructorsPage() {
       expiresAt = targetDate.toISOString();
     }
 
-    updateInstructorSubscription(selectedInstructorForEdit.id, {
+    const res = await updateInstructorSubscription(selectedInstructorForEdit.id, {
       validityType: editValidityType,
       validityDurationLabel: validityLabel,
       validityExpiresAt: expiresAt,
@@ -204,19 +209,28 @@ export default function AdminInstructorsPage() {
       status: 'ACTIVE' // إعادة التنشيط في حال كان منتهي الصلاحية
     });
 
+    if (!res.success) {
+      alert(res.error || 'تعذر تحديث بيانات المعلم في قاعدة البيانات');
+      return;
+    }
+
     setEditModalOpen(false);
-    setNotification(`تم تحديث وتمديد اشتراك وصلاحيات المعلم "${selectedInstructorForEdit.name}" بنجاح!`);
+    setNotification(`تم تحديث وتمديد اشتراك وصلاحيات المعلم "${selectedInstructorForEdit.name}" وحفظها في قاعدة البيانات بنجاح!`);
     confetti({ particleCount: 70, spread: 50, origin: { y: 0.6 } });
   };
 
   // إيقاف مؤقت أو إعادة تفعيل المعلم
-  const handleToggleStatus = (inst: User) => {
+  const handleToggleStatus = async (inst: User) => {
     const nextStatus: UserStatus = inst.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
-    updateInstructorSubscription(inst.id, { status: nextStatus });
+    const res = await updateInstructorSubscription(inst.id, { status: nextStatus });
+    if (!res.success) {
+      alert(res.error || 'تعذر تغيير حالة المعلم في قاعدة البيانات');
+      return;
+    }
     setNotification(
       nextStatus === 'SUSPENDED'
-        ? `تم إيقاف حساب المعلم "${inst.name}" مؤقتاً.`
-        : `تم إعادة تفعيل حساب المعلم "${inst.name}".`
+        ? `تم إيقاف حساب المعلم "${inst.name}" مؤقتاً في قاعدة البيانات.`
+        : `تم إعادة تفعيل حساب المعلم "${inst.name}" في قاعدة البيانات.`
     );
   };
 
@@ -382,7 +396,7 @@ export default function AdminInstructorsPage() {
                       <div className="flex flex-wrap gap-1">
                         {inst.assignedSubjectIds && inst.assignedSubjectIds.length > 0 ? (
                           inst.assignedSubjectIds.map(subId => {
-                            const sub = mockSubjects.find(s => s.id === subId);
+                            const sub = (allSubjects || mockSubjects).find(s => s.id === subId);
                             return (
                               <span
                                 key={subId}
@@ -401,18 +415,17 @@ export default function AdminInstructorsPage() {
                     <td suppressHydrationWarning className="py-3.5 px-4">
                       <div className="flex flex-wrap gap-1">
                         {inst.assignedGradeIds && inst.assignedGradeIds.length > 0 ? (
-                          inst.assignedGradeIds.map(gid => (
-                            <span
-                              key={gid}
-                              className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-800 text-slate-700 border border-gray-700"
-                            >
-                              {gid === 'grade_sec_3'
-                                ? '3 ثانوي'
-                                : gid === 'grade_sec_2'
-                                ? '2 ثانوي'
-                                : '1 ثانوي'}
-                            </span>
-                          ))
+                          inst.assignedGradeIds.map(gid => {
+                            const g = (academicGrades || mockAcademicGrades).find(gr => gr.id === gid);
+                            return (
+                              <span
+                                key={gid}
+                                className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200"
+                              >
+                                {g?.nameAr || gid}
+                              </span>
+                            );
+                          })
                         ) : (
                           <span className="text-gray-500">الصف الثالث</span>
                         )}

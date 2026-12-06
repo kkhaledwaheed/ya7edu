@@ -56,6 +56,7 @@ interface LMSContextType {
   logout: () => void;
   isLoadingLiveDb: boolean;
   isLiveDbReady: boolean;
+  dbError: string | null;
   refreshLMSData: () => Promise<void>;
   isHydrated: boolean;
   
@@ -66,12 +67,12 @@ interface LMSContextType {
   gradeSubjects: Subject[];
   academicGrades: AcademicGrade[];
   allSubjects: Subject[];
-  addGrade: (grade: { nameAr: string; nameEn?: string; stage?: string; description?: string }) => AcademicGrade;
-  updateGrade: (id: string, updates: Partial<AcademicGrade>) => void;
-  deleteGrade: (id: string) => void;
-  addSubject: (subject: { nameAr: string; nameEn?: string; gradeId: string; icon?: string; color?: string; description?: string }) => Subject;
-  updateSubject: (id: string, updates: Partial<Subject>) => void;
-  deleteSubject: (id: string) => void;
+  addGrade: (grade: { nameAr: string; nameEn?: string; stage?: string; description?: string }) => Promise<AcademicGrade | null>;
+  updateGrade: (id: string, updates: Partial<AcademicGrade>) => Promise<boolean>;
+  deleteGrade: (id: string) => Promise<boolean>;
+  addSubject: (subject: { nameAr: string; nameEn?: string; gradeId: string; icon?: string; color?: string; description?: string }) => Promise<Subject | null>;
+  updateSubject: (id: string, updates: Partial<Subject>) => Promise<boolean>;
+  deleteSubject: (id: string) => Promise<boolean>;
 
   // Subscriptions & Voucher Engine
   subscriptions: TeacherSubscription[];
@@ -99,7 +100,7 @@ interface LMSContextType {
     duration: VoucherDuration,
     count: number,
     priceLabel?: string
-  ) => VoucherCode[];
+  ) => Promise<VoucherCode[]>;
 
   // Admin Instructor Management
   createInstructor: (data: {
@@ -112,7 +113,7 @@ interface LMSContextType {
     validityType: PlatformValidityType;
     validityDurationLabel: string;
     validityExpiresAt?: string;
-  }) => User;
+  }) => Promise<{ success: boolean; user?: User; error?: string }>;
   updateInstructorSubscription: (
     instructorId: string,
     updates: {
@@ -123,7 +124,7 @@ interface LMSContextType {
       assignedSubjectIds?: string[];
       status?: UserStatus;
     }
-  ) => void;
+  ) => Promise<{ success: boolean; error?: string }>;
 
   // 4-Tab Instructor Content & Course Player State
   instructorContents: InstructorContent[];
@@ -159,15 +160,15 @@ interface LMSContextType {
   // Actions
   toggleLessonComplete: (courseId: string, lessonId: string) => void;
   submitQuiz: (courseId: string, lessonId: string, scorePercent: number) => { passed: boolean; score: number };
-  updateCourseStatus: (courseId: string, status: CourseStatus, rejectionReason?: string) => void;
+  updateCourseStatus: (courseId: string, status: CourseStatus, rejectionReason?: string) => Promise<boolean>;
   saveCourse: (course: Partial<Course> & { id?: string }) => Course;
-  toggleUserStatus: (userId: string) => void;
-  approveInstructorOnboarding: (userId: string) => void;
-  changeUserRole: (userId: string, role: UserRole) => void;
-  approvePayout: (payoutId: string) => void;
-  rejectPayout: (payoutId: string) => void;
-  requestInstructorPayout: (amount: number, method: string, account: string) => void;
-  updatePlatformConfig: (config: Partial<PlatformConfig>) => void;
+  toggleUserStatus: (userId: string) => Promise<boolean>;
+  approveInstructorOnboarding: (userId: string) => Promise<boolean>;
+  changeUserRole: (userId: string, role: UserRole) => Promise<boolean>;
+  approvePayout: (payoutId: string) => Promise<boolean>;
+  rejectPayout: (payoutId: string) => Promise<boolean>;
+  requestInstructorPayout: (amount: number, method: string, account: string) => Promise<boolean>;
+  updatePlatformConfig: (config: Partial<PlatformConfig>) => Promise<boolean>;
   replyToReview: (courseId: string, reviewId: string, replyText: string) => void;
 }
 
@@ -179,6 +180,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [impersonatedByAdmin, setImpersonatedByAdmin] = useState(false);
   const [isLoadingLiveDb, setIsLoadingLiveDb] = useState(true);
   const [isLiveDbReady, setIsLiveDbReady] = useState(false);
+  const [dbError, setDbError] = useState<string | null>(null);
   const [isHydrated, setIsHydrated] = useState<boolean>(false);
 
   // Grade-Locked Student Architecture (Grade 3 Secondary Thanawya Amma by default)
@@ -204,7 +206,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [academicGrades, setAcademicGrades] = useState<AcademicGrade[]>(mockAcademicGrades);
   const [allSubjects, setAllSubjects] = useState<Subject[]>(mockSubjects);
 
-  // Hydrate user session, grades, and subjects from localStorage on mount
+  // Hydrate user session from localStorage on mount (DB collections always come from VPS MySQL)
   useEffect(() => {
     try {
       const stored = localStorage.getItem('ya7edu_session_user');
@@ -215,20 +217,6 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           if (parsed.gradeId) {
             setStudentGradeIdState(parsed.gradeId);
           }
-        }
-      }
-      const storedGrades = localStorage.getItem('ya7edu_academic_grades');
-      if (storedGrades) {
-        const parsedGrades = JSON.parse(storedGrades);
-        if (Array.isArray(parsedGrades) && parsedGrades.length > 0) {
-          setAcademicGrades(parsedGrades);
-        }
-      }
-      const storedSubjects = localStorage.getItem('ya7edu_all_subjects');
-      if (storedSubjects) {
-        const parsedSubjects = JSON.parse(storedSubjects);
-        if (Array.isArray(parsedSubjects) && parsedSubjects.length > 0) {
-          setAllSubjects(parsedSubjects);
         }
       }
     } catch (e) {
@@ -242,41 +230,46 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const refreshLMSData = async () => {
     try {
       setIsLoadingLiveDb(true);
+      setDbError(null);
       const res = await fetch(`/api/lms/bootstrap?t=${Date.now()}`, {
         cache: 'no-store',
         headers: { 'Cache-Control': 'no-cache' }
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success) {
-          if (data.grades?.length) setAcademicGrades(data.grades);
-          if (data.subjects?.length) setAllSubjects(data.subjects);
-          if (data.users?.length) {
-            setUsers(data.users);
-            // Refresh active session profile if user is logged in
-            const storedUserStr = localStorage.getItem('ya7edu_session_user');
-            if (storedUserStr) {
-              const storedUser = JSON.parse(storedUserStr);
-              const matched = data.users.find((u: User) => u.id === storedUser.id || u.email === storedUser.email);
-              if (matched) {
-                setCurrentUser(matched);
-                localStorage.setItem('ya7edu_session_user', JSON.stringify(matched));
-              } else {
-                setCurrentUser(storedUser);
-              }
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      if (data.grades) setAcademicGrades(data.grades);
+      if (data.subjects) setAllSubjects(data.subjects);
+      if (data.users) {
+        setUsers(data.users);
+        // Refresh active session profile if user is logged in
+        try {
+          const storedUserStr = localStorage.getItem('ya7edu_session_user');
+          if (storedUserStr) {
+            const storedUser = JSON.parse(storedUserStr);
+            const matched = data.users.find((u: User) => u.id === storedUser.id || u.email === storedUser.email);
+            if (matched) {
+              setCurrentUser(matched);
+              localStorage.setItem('ya7edu_session_user', JSON.stringify(matched));
+            } else {
+              setCurrentUser(storedUser);
             }
           }
-          if (data.instructorContents) setInstructorContents(data.instructorContents);
-          if (data.vouchers) setVouchers(data.vouchers);
-          if (data.instructorExams) setInstructorExams(data.instructorExams);
-          if (data.subscriptions) setSubscriptions(data.subscriptions);
-          if (data.courses && data.courses.length > 0) setCourses(data.courses);
-          if (data.payoutRequests) setPayoutRequests(data.payoutRequests);
-          if (data.platformConfig) setPlatformConfig(data.platformConfig);
-        }
+        } catch {}
       }
-    } catch (err) {
-      console.warn('LMS live DB bootstrap notice:', err);
+      if (data.instructorContents) setInstructorContents(data.instructorContents);
+      if (data.vouchers) setVouchers(data.vouchers);
+      if (data.instructorExams) setInstructorExams(data.instructorExams);
+      if (data.subscriptions) setSubscriptions(data.subscriptions);
+      if (data.courses) setCourses(data.courses);
+      if (data.payoutRequests) setPayoutRequests(data.payoutRequests);
+      if (data.platformConfig) setPlatformConfig(data.platformConfig);
+      if (data.studentExamAttempts) setStudentExamAttempts(data.studentExamAttempts);
+      if (data.auditLogs && data.auditLogs.length > 0) setAuditLogs(data.auditLogs);
+    } catch (err: any) {
+      console.error('LMS live DB bootstrap error:', err);
+      setDbError(err?.message || 'تعذر الاتصال بقاعدة البيانات');
     } finally {
       setIsLoadingLiveDb(false);
       setIsLiveDbReady(true);
@@ -286,18 +279,6 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     refreshLMSData();
   }, []);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('ya7edu_academic_grades', JSON.stringify(academicGrades));
-    } catch {}
-  }, [academicGrades]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('ya7edu_all_subjects', JSON.stringify(allSubjects));
-    } catch {}
-  }, [allSubjects]);
 
   // Sync grade with localStorage or profile
   useEffect(() => {
@@ -352,7 +333,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     academicGrades.find(g => g.id === studentGradeId) || academicGrades[0] || mockAcademicGrades[0];
   const gradeSubjects = allSubjects.filter(s => s.gradeId === studentGradeId);
 
-  const addGrade = (newGrade: { nameAr: string; nameEn?: string; stage?: string; description?: string }): AcademicGrade => {
+  const addGrade = async (newGrade: { nameAr: string; nameEn?: string; stage?: string; description?: string }): Promise<AcademicGrade | null> => {
     const id = `grade_sec_${Date.now()}`;
     const grade: AcademicGrade = {
       id,
@@ -361,95 +342,160 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       stage: newGrade.stage || 'المرحلة الدراسية',
       description: newGrade.description || 'مقررات ومناهج تعليمية معتمدة'
     };
-    setAcademicGrades(prev => [...prev, grade]);
-    logAudit('CREATE_GRADE', `إضافة صف دراسي جديد: ${grade.nameAr}`);
 
-    fetch('/api/grades', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newGrade)
-    }).then(r => r.json()).then(data => {
-      if (data.success && data.grade) {
-        setAcademicGrades(prev => prev.map(g => g.id === id ? data.grade : g));
+    try {
+      const res = await fetch('/api/grades', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...newGrade })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.grade) {
+        alert(data?.error || 'فشل حفظ الصف الدراسي في قاعدة البيانات');
+        return null;
       }
-    }).catch(err => console.error('Failed to persist grade to VPS:', err));
-
-    return grade;
+      setAcademicGrades(prev => [...prev, data.grade]);
+      logAudit('CREATE_GRADE', `إضافة صف دراسي جديد: ${grade.nameAr}`);
+      return data.grade;
+    } catch (err: any) {
+      console.error('Failed to persist grade to VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحفظ الصف الدراسي');
+      return null;
+    }
   };
 
-  const updateGrade = (id: string, updates: Partial<AcademicGrade>) => {
+  const updateGrade = async (id: string, updates: Partial<AcademicGrade>): Promise<boolean> => {
+    const prevGrades = academicGrades;
     setAcademicGrades(prev => prev.map(g => (g.id === id ? { ...g, ...updates } : g)));
-    logAudit('UPDATE_GRADE', `تعديل بيانات الصف الدراسي: ${id}`);
 
-    fetch('/api/grades', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, ...updates })
-    }).catch(err => console.error('Failed to update grade on VPS:', err));
+    try {
+      const res = await fetch('/api/grades', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...updates })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAcademicGrades(prevGrades);
+        alert(data?.error || 'فشل تحديث الصف الدراسي في قاعدة البيانات');
+        return false;
+      }
+      logAudit('UPDATE_GRADE', `تعديل بيانات الصف الدراسي: ${id}`);
+      return true;
+    } catch (err) {
+      setAcademicGrades(prevGrades);
+      console.error('Failed to update grade on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتحديث الصف الدراسي');
+      return false;
+    }
   };
 
-  const deleteGrade = (id: string) => {
+  const deleteGrade = async (id: string): Promise<boolean> => {
+    const prevGrades = academicGrades;
+    const prevSubjects = allSubjects;
     setAcademicGrades(prev => prev.filter(g => g.id !== id));
     setAllSubjects(prev => prev.filter(s => s.gradeId !== id));
-    logAudit('DELETE_GRADE', `حذف الصف الدراسي وكافة مواده المرتبطة: ${id}`);
 
-    fetch(`/api/grades?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    }).catch(err => console.error('Failed to delete grade from VPS:', err));
+    try {
+      const res = await fetch(`/api/grades?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAcademicGrades(prevGrades);
+        setAllSubjects(prevSubjects);
+        alert(data?.error || 'فشل حذف الصف الدراسي من قاعدة البيانات');
+        return false;
+      }
+      logAudit('DELETE_GRADE', `حذف الصف الدراسي وكافة مواده المرتبطة: ${id}`);
+      return true;
+    } catch (err) {
+      setAcademicGrades(prevGrades);
+      setAllSubjects(prevSubjects);
+      console.error('Failed to delete grade from VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحذف الصف الدراسي');
+      return false;
+    }
   };
 
-  const addSubject = (newSubject: {
+  const addSubject = async (newSubject: {
     nameAr: string;
     nameEn?: string;
     gradeId: string;
     icon?: string;
     color?: string;
     description?: string;
-  }): Subject => {
+  }): Promise<Subject | null> => {
     const id = `subj_${Date.now()}`;
-    const subject: Subject = {
-      id,
-      nameAr: newSubject.nameAr,
-      nameEn: newSubject.nameEn || newSubject.nameAr,
-      gradeId: newSubject.gradeId,
-      icon: newSubject.icon || 'BookOpen',
-      color: newSubject.color || '#6366f1',
-      description: newSubject.description || 'محتوى ومذكرات تعليمية شاملة'
-    };
-    setAllSubjects(prev => [...prev, subject]);
-    logAudit('CREATE_SUBJECT', `إضافة مادة جديدة: ${subject.nameAr}`);
-
-    fetch('/api/subjects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newSubject)
-    }).then(r => r.json()).then(data => {
-      if (data.success && data.subject) {
-        setAllSubjects(prev => prev.map(s => s.id === id ? data.subject : s));
+    try {
+      const res = await fetch('/api/subjects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...newSubject })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.subject) {
+        alert(data?.error || 'فشل حفظ المادة الدراسية في قاعدة البيانات');
+        return null;
       }
-    }).catch(err => console.error('Failed to persist subject to VPS:', err));
-
-    return subject;
+      setAllSubjects(prev => [...prev, data.subject]);
+      logAudit('CREATE_SUBJECT', `إضافة مادة جديدة: ${data.subject.nameAr}`);
+      return data.subject;
+    } catch (err) {
+      console.error('Failed to persist subject to VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحفظ المادة الدراسية');
+      return null;
+    }
   };
 
-  const updateSubject = (id: string, updates: Partial<Subject>) => {
+  const updateSubject = async (id: string, updates: Partial<Subject>): Promise<boolean> => {
+    const prevSubjects = allSubjects;
     setAllSubjects(prev => prev.map(s => (s.id === id ? { ...s, ...updates } : s)));
-    logAudit('UPDATE_SUBJECT', `تعديل المادة الدراسية: ${id}`);
 
-    fetch('/api/subjects', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, ...updates })
-    }).catch(err => console.error('Failed to update subject on VPS:', err));
+    try {
+      const res = await fetch('/api/subjects', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, ...updates })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAllSubjects(prevSubjects);
+        alert(data?.error || 'فشل تحديث المادة في قاعدة البيانات');
+        return false;
+      }
+      logAudit('UPDATE_SUBJECT', `تعديل المادة الدراسية: ${id}`);
+      return true;
+    } catch (err) {
+      setAllSubjects(prevSubjects);
+      console.error('Failed to update subject on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتحديث المادة');
+      return false;
+    }
   };
 
-  const deleteSubject = (id: string) => {
+  const deleteSubject = async (id: string): Promise<boolean> => {
+    const prevSubjects = allSubjects;
     setAllSubjects(prev => prev.filter(s => s.id !== id));
-    logAudit('DELETE_SUBJECT', `حذف المادة الدراسية: ${id}`);
 
-    fetch(`/api/subjects?id=${encodeURIComponent(id)}`, {
-      method: 'DELETE'
-    }).catch(err => console.error('Failed to delete subject from VPS:', err));
+    try {
+      const res = await fetch(`/api/subjects?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setAllSubjects(prevSubjects);
+        alert(data?.error || 'فشل حذف المادة من قاعدة البيانات');
+        return false;
+      }
+      logAudit('DELETE_SUBJECT', `حذف المادة الدراسية: ${id}`);
+      return true;
+    } catch (err) {
+      setAllSubjects(prevSubjects);
+      console.error('Failed to delete subject from VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحذف المادة');
+      return false;
+    }
   };
 
   const logAudit = (action: string, details: string, actorName = currentUser.name, actorRole = currentUser.role) => {
@@ -462,6 +508,18 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       timestamp: new Date().toISOString()
     };
     setAuditLogs(prev => [newLog, ...prev]);
+
+    fetch('/api/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: currentUser?.id,
+        actorName,
+        actorRole,
+        action,
+        details
+      })
+    }).catch(() => {});
   };
 
   const switchRole = (role: UserRole) => {
@@ -682,72 +740,48 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   };
 
   // Admin Batch Voucher Generator
-  const generateVouchers = (
+  const generateVouchers = async (
     instructorId: string,
     subjectId: string,
     gradeId: AcademicGradeId,
     duration: VoucherDuration,
     count: number,
     priceLabel?: string
-  ) => {
-    const instructor = users.find(u => u.id === instructorId) || mockUsers[1];
-    const subject = mockSubjects.find(s => s.id === subjectId) || mockSubjects[0];
-
-    const durationLabels: Record<VoucherDuration, { en: string; ar: string; tag: string }> = {
-      '1_MONTH': { en: '1 Month Access', ar: 'اشتراك شهر واحد', tag: '1M' },
-      '3_MONTHS': { en: '3 Months Access', ar: 'اشتراك 3 أشهر', tag: '3M' },
-      'FULL_TERM': { en: 'Full Academic Term Access', ar: 'اشتراك الترم كاملاً', tag: 'TERM' },
-      'FULL_YEAR': { en: 'Full Academic Year Access', ar: 'اشتراك العام كاملاً', tag: 'YEAR' },
-    };
-
-    const newBatch: VoucherCode[] = [];
-    const batchId = `BATCH-${Date.now().toString().slice(-6)}`;
-    const expDate = new Date();
-    expDate.setFullYear(expDate.getFullYear() + 2); // 2 years expiration
-
-    for (let i = 0; i < count; i++) {
-      const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-      const randomChar = Math.random().toString(36).substring(2, 6).toUpperCase();
-      const code = `YA7-${durationLabels[duration].tag}-${randomSuffix}-${randomChar}`;
-      newBatch.push({
-        code,
-        instructorId,
-        instructorName: instructor.name,
-        subjectId,
-        subjectName: subject.nameAr,
-        gradeId,
-        duration,
-        durationLabelEn: durationLabels[duration].en,
-        durationLabelAr: durationLabels[duration].ar,
-        priceLabel: priceLabel || '150 ج.م',
-        batchId,
-        status: 'AVAILABLE',
-        expiresAt: expDate.toISOString()
+  ): Promise<VoucherCode[]> => {
+    const instructor = users.find(u => u.id === instructorId);
+    try {
+      const res = await fetch('/api/vouchers/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructorId,
+          subjectId,
+          gradeId,
+          duration,
+          count,
+          priceLabel: priceLabel || '180 ج.م'
+        })
       });
+      const data = await res.json();
+      if (!res.ok || !data.success || !Array.isArray(data.vouchers)) {
+        alert(data?.error || 'فشل توليد وحفظ كروت الشحن في قاعدة البيانات');
+        return [];
+      }
+      setVouchers(prev => [...data.vouchers, ...prev]);
+      logAudit(
+        'VOUCHERS_GENERATED',
+        `Admin generated batch of ${data.vouchers.length} voucher cards (${duration}, ${priceLabel || '180 ج.م'}) for ${instructor?.name || instructorId}`
+      );
+      return data.vouchers;
+    } catch (err: any) {
+      console.error('VPS voucher generate error:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتوليد كروت الشحن');
+      return [];
     }
-
-    setVouchers(prev => [...newBatch, ...prev]);
-
-    // Dispatch background creation to VPS MySQL database
-    fetch('/api/vouchers/generate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        instructorId,
-        subjectId,
-        gradeId,
-        duration,
-        count,
-        priceLabel: priceLabel || '150 ج.م'
-      })
-    }).catch(err => console.warn('VPS voucher generate notice:', err));
-
-    logAudit('VOUCHERS_GENERATED', `Admin generated batch of ${count} voucher cards (${duration}, ${priceLabel || '150 ج.م'}) for ${instructor.name}`);
-    return newBatch;
   };
 
   // Admin Instructor Creation & Subscription Engine
-  const createInstructor = (data: {
+  const createInstructor = async (data: {
     name: string;
     email: string;
     phone?: string;
@@ -757,164 +791,38 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     validityType: PlatformValidityType;
     validityDurationLabel: string;
     validityExpiresAt?: string;
-  }) => {
-    const newId = `inst_${Date.now()}`;
-    const avatarList = [
-      'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1537368910025-700350fe46c7?w=150&auto=format&fit=crop&q=80',
-      'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80'
-    ];
-    const randomAvatar = avatarList[Math.floor(Math.random() * avatarList.length)];
-
-    const newUser: User = {
-      id: newId,
-      name: data.name,
-      email: data.email,
-      phone: data.phone || '01000000000',
-      role: 'INSTRUCTOR',
-      status: 'ACTIVE',
-      avatar: randomAvatar,
-      headline: `معلم معتمد على منصة YA7EDU`,
-      bio: `معلم معتمد لمناهج الثانوية العامة.`,
-      assignedGradeIds: data.assignedGradeIds,
-      assignedSubjectIds: data.assignedSubjectIds,
-      validityType: data.validityType,
-      validityDurationLabel: data.validityDurationLabel,
-      validityExpiresAt: data.validityExpiresAt,
-      joinedAt: new Date().toISOString()
-    };
-
-    setUsers(prev => [newUser, ...prev]);
-
-    // Create primary content record for their first subject
-    const primarySubjectId = data.assignedSubjectIds[0] || 'subj_g3_phys';
-    const primarySubject = mockSubjects.find(s => s.id === primarySubjectId) || mockSubjects[0];
-    const primaryGrade = data.assignedGradeIds[0] || 'grade_sec_3';
-
-    const newContent: InstructorContent = {
-      id: `content_${newId}`,
-      instructorId: newId,
-      instructorName: data.name,
-      instructorTitle: `معلم مادة ${primarySubject.nameAr}`,
-      instructorAvatar: randomAvatar,
-      subjectId: primarySubjectId,
-      subjectName: primarySubject.nameAr,
-      gradeId: primaryGrade,
-      term: 'Full Year',
-      priceMonthly: 180,
-      priceTerm: 450,
-      priceYear: 800,
-      rating: 5.0,
-      totalSubscribers: 0,
-      bioAr: `المحتوى المعتمد للأستاذ ${data.name} على منصة YA7EDU.`,
-      chapters: [
-        {
-          id: `chap_${Date.now()}_1`,
-          chapterNumber: 1,
-          titleEn: 'Chapter 1: Fundamentals',
-          titleAr: 'الباب الأول: التأسيس والمفاهيم الأولية',
-          lessons: [
-            {
-              id: `les_${Date.now()}_1`,
-              order: 1,
-              titleEn: 'Lecture 1: Introduction (Free Preview 1)',
-              titleAr: 'المحاضرة 1: مقدمة شاملة وتأسيس (معاينة مجانية 1 من 2)',
-              durationMinutes: 40,
-              videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-              isCompleted: false,
-              isFree: true
-            },
-            {
-              id: `les_${Date.now()}_2`,
-              order: 2,
-              titleEn: 'Lecture 2: Core Applications (Free Preview 2)',
-              titleAr: 'المحاضرة 2: القوانين والتطبيقات الهامة (معاينة مجانية 2 من 2)',
-              durationMinutes: 55,
-              videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-              isCompleted: false,
-              isFree: true
-            },
-            {
-              id: `les_${Date.now()}_3`,
-              order: 3,
-              titleEn: 'Lecture 3: Advanced Exercises (Subscription Required)',
-              titleAr: 'المحاضرة 3: حل المسائل والأفكار العليا (يتطلب اشتراك)',
-              durationMinutes: 60,
-              videoUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4',
-              isCompleted: false,
-              isFree: false
-            }
-          ]
-        }
-      ],
-      booklets: [
-        {
-          id: `bkt_${Date.now()}_1`,
-          titleEn: 'Lecture Booklet & Homework',
-          titleAr: 'مذكرة شرح الباب الأول والواجبات',
-          pageCount: 32,
-          fileSize: '4.1 MB',
-          downloadUrl: '#',
-          type: 'BOOKLET',
-          uploadDate: new Date().toISOString(),
-          isFree: true
-        }
-      ],
-      revisions: [
-        {
-          id: `rev_${Date.now()}_1`,
-          titleEn: 'Exam Night Review Sheet',
-          titleAr: 'مذكرة ليلة الامتحان والمراجعة الشاملة',
-          pageCount: 45,
-          fileSize: '5.8 MB',
-          downloadUrl: '#',
-          type: 'REVISION',
-          uploadDate: new Date().toISOString(),
-          isFree: false
-        }
-      ],
-      ya7eduBooklets: [
-        {
-          id: `ya7_${Date.now()}_1`,
-          titleEn: 'YA7EDU Exclusive Compendium',
-          titleAr: 'مذكرة YA7EDU الذهبية الحصرية لأسئلة بنك المعرفة',
-          pageCount: 50,
-          fileSize: '6.5 MB',
-          downloadUrl: '#',
-          type: 'YA7EDU_EXCLUSIVE',
-          uploadDate: new Date().toISOString(),
-          isExclusive: true,
-          isFree: false
-        }
-      ]
-    };
-
-    setInstructorContents(prev => [newContent, ...prev]);
-
-    fetch('/api/admin/instructors', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(data)
-    }).then(r => r.json()).then(res => {
-      if (res.success && res.instructor) {
-        setUsers(prev => prev.map(u => u.id === newId ? res.instructor : u));
-        if (res.content) {
-          setInstructorContents(prev => prev.map(c => c.id === newContent.id ? res.content : c));
-        }
+  }): Promise<{ success: boolean; user?: User; error?: string }> => {
+    try {
+      const res = await fetch('/api/admin/instructors', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data)
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success || !result.instructor) {
+        return { success: false, error: result?.error || 'فشل حفظ المعلم في قاعدة البيانات' };
       }
-    }).catch(err => console.error('Failed to persist instructor to VPS:', err));
 
-    logAudit(
-      'INSTRUCTOR_CREATED_BY_ADMIN',
-      `Admin created instructor ${data.name} with validity ${data.validityDurationLabel} (${data.validityType})`
-    );
+      setUsers(prev => [result.instructor, ...prev]);
+      if (Array.isArray(result.contents) && result.contents.length > 0) {
+        setInstructorContents(prev => [...result.contents, ...prev]);
+      } else if (result.content) {
+        setInstructorContents(prev => [result.content, ...prev]);
+      }
 
-    return newUser;
+      logAudit(
+        'INSTRUCTOR_CREATED_BY_ADMIN',
+        `Admin created instructor ${data.name} with validity ${data.validityDurationLabel} (${data.validityType})`
+      );
+
+      return { success: true, user: result.instructor };
+    } catch (err: any) {
+      console.error('Failed to persist instructor to VPS:', err);
+      return { success: false, error: err?.message || 'تعذر الاتصال بقاعدة البيانات' };
+    }
   };
 
-  const updateInstructorSubscription = (
+  const updateInstructorSubscription = async (
     instructorId: string,
     updates: {
       validityType?: PlatformValidityType;
@@ -924,27 +832,43 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       assignedSubjectIds?: string[];
       status?: UserStatus;
     }
-  ) => {
+  ): Promise<{ success: boolean; error?: string }> => {
+    const prevUsers = users;
     setUsers(prev =>
-      prev.map(u => {
-        if (u.id === instructorId) {
-          const updated = { ...u, ...updates };
-          return updated;
-        }
-        return u;
-      })
+      prev.map(u => (u.id === instructorId ? { ...u, ...updates } : u))
     );
 
-    fetch('/api/admin/instructors', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instructorId, ...updates })
-    }).catch(err => console.error('Failed to update instructor validity in VPS:', err));
+    try {
+      const res = await fetch('/api/admin/instructors', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instructorId, ...updates })
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        setUsers(prevUsers);
+        return { success: false, error: result?.error || 'فشل تحديث بيانات المعلم في قاعدة البيانات' };
+      }
 
-    logAudit(
-      'INSTRUCTOR_SUBSCRIPTION_UPDATED',
-      `Admin updated subscription/validity for instructor ${instructorId}: ${updates.validityDurationLabel || updates.status}`
-    );
+      if (result.instructor) {
+        setUsers(prev =>
+          prev.map(u => (u.id === instructorId ? result.instructor : u))
+        );
+      }
+      if (Array.isArray(result.createdContents) && result.createdContents.length > 0) {
+        setInstructorContents(prev => [...result.createdContents, ...prev]);
+      }
+
+      logAudit(
+        'INSTRUCTOR_SUBSCRIPTION_UPDATED',
+        `Admin updated subscription/validity for instructor ${instructorId}: ${updates.validityDurationLabel || updates.status}`
+      );
+      return { success: true };
+    } catch (err: any) {
+      setUsers(prevUsers);
+      console.error('Failed to update instructor validity in VPS:', err);
+      return { success: false, error: err?.message || 'تعذر الاتصال بقاعدة البيانات' };
+    }
   };
 
   // 4-Tab Content state management
@@ -1182,25 +1106,29 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         })
       });
       const data = await res.json();
-      if (data.success && data.item) {
-        setInstructorContents(prev =>
-          prev.map(c => {
-            if (c.id === contentId) {
-              const swapId = (list: BookletItem[]) =>
-                list.map(b => (b.id === tempId ? { ...b, id: data.item.id } : b));
-              return {
-                ...c,
-                booklets: swapId(c.booklets),
-                revisions: swapId(c.revisions),
-                ya7eduBooklets: swapId(c.ya7eduBooklets)
-              };
-            }
-            return c;
-          })
-        );
+      if (!res.ok || !data.success || !data.item) {
+        alert(data?.error || 'فشل حفظ المذكرة في قاعدة البيانات');
+        await refreshLMSData();
+        return;
       }
+      setInstructorContents(prev =>
+        prev.map(c => {
+          if (c.id === contentId) {
+            const swapId = (list: BookletItem[]) =>
+              list.map(b => (b.id === tempId ? { ...b, id: data.item.id } : b));
+            return {
+              ...c,
+              booklets: swapId(c.booklets),
+              revisions: swapId(c.revisions),
+              ya7eduBooklets: swapId(c.ya7eduBooklets)
+            };
+          }
+          return c;
+        })
+      );
     } catch (err) {
       console.error('Failed to persist booklet to VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحفظ المذكرة');
     }
   };
 
@@ -1220,7 +1148,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     );
 
     try {
-      await fetch('/api/instructor/content', {
+      const res = await fetch('/api/instructor/content', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1228,8 +1156,14 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
           itemId
         })
       });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data?.error || 'فشل حذف المذكرة من قاعدة البيانات');
+        await refreshLMSData();
+      }
     } catch (err) {
       console.error('Failed to delete booklet from VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحذف المذكرة');
     }
   };
 
@@ -1290,6 +1224,12 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       }))
     );
     logAudit('EXAM_UPDATED', `Exam ${examId} updated`);
+
+    fetch('/api/instructor/content', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'UPDATE_EXAM', examId, updates })
+    }).catch(err => console.error('Failed to update exam on VPS:', err));
   };
 
   const deleteInstructorExam = (examId: string) => {
@@ -1428,16 +1368,32 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     return { passed, score: scorePercent };
   };
 
-  const updateCourseStatus = (courseId: string, status: CourseStatus, rejectionReason?: string) => {
+  const updateCourseStatus = async (courseId: string, status: CourseStatus, rejectionReason?: string): Promise<boolean> => {
+    const prevCourses = courses;
     setCourses(prev =>
       prev.map(c => (c.id === courseId ? { ...c, status, rejectionReason } : c))
     );
 
-    fetch('/api/admin/courses', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ courseId, status, rejectionReason })
-    }).catch(err => console.error('Failed to update course status on VPS:', err));
+    try {
+      const res = await fetch('/api/admin/courses', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ courseId, status, rejectionReason })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setCourses(prevCourses);
+        alert(data?.error || 'فشل تحديث حالة المنهج في قاعدة البيانات');
+        return false;
+      }
+      logAudit('COURSE_REVIEW_UPDATED', `تم تحديث حالة المنهج ${courseId} إلى ${status}`);
+      return true;
+    } catch (err) {
+      setCourses(prevCourses);
+      console.error('Failed to update course status on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتحديث حالة المنهج');
+      return false;
+    }
   };
 
   const saveCourse = (courseData: Partial<Course> & { id?: string }) => {
@@ -1445,86 +1401,217 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     return target;
   };
 
-  const toggleUserStatus = (userId: string) => {
+  const toggleUserStatus = async (userId: string): Promise<boolean> => {
+    const prevUsers = users;
+    const target = users.find(u => u.id === userId);
+    const nextStatus = target?.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+
     setUsers(prev =>
-      prev.map(u => (u.id === userId ? { ...u, status: u.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' } : u))
+      prev.map(u => (u.id === userId ? { ...u, status: nextStatus } : u))
     );
+
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'TOGGLE_STATUS' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setUsers(prevUsers);
+        alert(data?.error || 'فشل تحديث حالة المستخدم في قاعدة البيانات');
+        return false;
+      }
+      if (data.user) {
+        setUsers(prev => prev.map(u => (u.id === userId ? { ...u, ...data.user } : u)));
+      }
+      logAudit('USER_STATUS_UPDATED', `تم تغيير حالة المستخدم (${target?.name || userId}) إلى ${nextStatus}`);
+      return true;
+    } catch (err) {
+      setUsers(prevUsers);
+      console.error('Failed to toggle user status on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتحديث حالة الحساب');
+      return false;
+    }
   };
 
-  const approveInstructorOnboarding = (userId: string) => {
+  const approveInstructorOnboarding = async (userId: string): Promise<boolean> => {
+    const prevUsers = users;
+    const target = users.find(u => u.id === userId);
     setUsers(prev =>
       prev.map(u => (u.id === userId ? { ...u, role: 'INSTRUCTOR', status: 'ACTIVE' } : u))
     );
+
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'APPROVE_INSTRUCTOR' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setUsers(prevUsers);
+        alert(data?.error || 'فشل اعتماد المعلم في قاعدة البيانات');
+        return false;
+      }
+      if (data.user) {
+        setUsers(prev => prev.map(u => (u.id === userId ? { ...u, ...data.user } : u)));
+      }
+      if (data.createdContent) {
+        setInstructorContents(prev => [data.createdContent, ...prev]);
+      }
+      logAudit('INSTRUCTOR_APPROVED', `تم اعتماد انضمام المعلم: ${target?.name || userId}`);
+      return true;
+    } catch (err) {
+      setUsers(prevUsers);
+      console.error('Failed to approve instructor on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لاعتماد المعلم');
+      return false;
+    }
   };
 
-  const changeUserRole = (userId: string, role: UserRole) => {
+  const changeUserRole = async (userId: string, role: UserRole): Promise<boolean> => {
+    const prevUsers = users;
+    const target = users.find(u => u.id === userId);
     setUsers(prev => prev.map(u => (u.id === userId ? { ...u, role } : u)));
+
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, action: 'CHANGE_ROLE', role })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setUsers(prevUsers);
+        alert(data?.error || 'فشل تغيير صلاحية المستخدم في قاعدة البيانات');
+        return false;
+      }
+      if (data.user) {
+        setUsers(prev => prev.map(u => (u.id === userId ? { ...u, ...data.user } : u)));
+      }
+      if (data.createdContent) {
+        setInstructorContents(prev => [data.createdContent, ...prev]);
+      }
+      logAudit('USER_ROLE_CHANGED', `تم تغيير صلاحية (${target?.name || userId}) إلى ${role}`);
+      return true;
+    } catch (err) {
+      setUsers(prevUsers);
+      console.error('Failed to change user role on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لتغيير الصلاحية');
+      return false;
+    }
   };
 
-  const approvePayout = (payoutId: string) => {
+  const approvePayout = async (payoutId: string): Promise<boolean> => {
+    const prevPayouts = payoutRequests;
     setPayoutRequests(prev =>
       prev.map(p => (p.id === payoutId ? { ...p, status: 'PAID' } : p))
     );
 
-    fetch('/api/instructor/payouts', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: payoutId, status: 'PAID' })
-    }).catch(err => console.error('Failed to approve payout on VPS:', err));
+    try {
+      const res = await fetch('/api/instructor/payouts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: payoutId, status: 'PAID' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPayoutRequests(prevPayouts);
+        alert(data?.error || 'فشل اعتماد طلب السحب في قاعدة البيانات');
+        return false;
+      }
+      logAudit('PAYOUT_APPROVED', `تمت الموافقة وصرف طلب السحب: ${payoutId}`);
+      return true;
+    } catch (err) {
+      setPayoutRequests(prevPayouts);
+      console.error('Failed to approve payout on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لاعتماد طلب السحب');
+      return false;
+    }
   };
 
-  const rejectPayout = (payoutId: string) => {
+  const rejectPayout = async (payoutId: string): Promise<boolean> => {
+    const prevPayouts = payoutRequests;
     setPayoutRequests(prev =>
       prev.map(p => (p.id === payoutId ? { ...p, status: 'REJECTED' } : p))
     );
 
-    fetch('/api/instructor/payouts', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: payoutId, status: 'REJECTED' })
-    }).catch(err => console.error('Failed to reject payout on VPS:', err));
-  };
-
-  const requestInstructorPayout = (amount: number, method: string, account: string) => {
-    const tempId = `pay_${Date.now()}`;
-    const newPayout: PayoutRequest = {
-      id: tempId,
-      instructorId: currentUser.id,
-      instructorName: currentUser.name,
-      instructorAvatar: currentUser.avatar,
-      amount,
-      status: 'PENDING',
-      requestedAt: new Date().toISOString(),
-      payoutMethod: method,
-      accountDetails: account
-    };
-    setPayoutRequests(prev => [newPayout, ...prev]);
-
-    fetch('/api/instructor/payouts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        instructorId: currentUser.id,
-        amount,
-        method,
-        account
-      })
-    }).then(r => r.json()).then(data => {
-      if (data.success && data.payout) {
-        setPayoutRequests(prev => prev.map(p => p.id === tempId ? data.payout : p));
+    try {
+      const res = await fetch('/api/instructor/payouts', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: payoutId, status: 'REJECTED' })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPayoutRequests(prevPayouts);
+        alert(data?.error || 'فشل رفض طلب السحب في قاعدة البيانات');
+        return false;
       }
-    }).catch(err => console.error('Failed to persist payout request on VPS:', err));
+      logAudit('PAYOUT_REJECTED', `تم رفض طلب السحب: ${payoutId}`);
+      return true;
+    } catch (err) {
+      setPayoutRequests(prevPayouts);
+      console.error('Failed to reject payout on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لرفض طلب السحب');
+      return false;
+    }
   };
 
-  const updatePlatformConfig = (newConfig: Partial<PlatformConfig>) => {
+  const requestInstructorPayout = async (amount: number, method: string, account: string): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/instructor/payouts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          instructorId: currentUser.id,
+          amount,
+          method,
+          account
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.payout) {
+        alert(data?.error || 'فشل إرسال طلب السحب إلى قاعدة البيانات');
+        return false;
+      }
+      setPayoutRequests(prev => [data.payout, ...prev]);
+      logAudit('PAYOUT_REQUESTED', `طلب سحب أرباح بمبلغ ${amount} ج.م عبر ${method}`);
+      return true;
+    } catch (err) {
+      console.error('Failed to persist payout request on VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لإرسال طلب السحب');
+      return false;
+    }
+  };
+
+  const updatePlatformConfig = async (newConfig: Partial<PlatformConfig>): Promise<boolean> => {
+    const prevConfig = platformConfig;
     const updated = { ...platformConfig, ...newConfig };
     setPlatformConfig(updated);
 
-    fetch('/api/admin/settings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    }).catch(err => console.error('Failed to persist platform settings to VPS:', err));
+    try {
+      const res = await fetch('/api/admin/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setPlatformConfig(prevConfig);
+        alert(data?.error || 'فشل حفظ إعدادات المنصة في قاعدة البيانات');
+        return false;
+      }
+      if (data.config) setPlatformConfig(data.config);
+      logAudit('PLATFORM_CONFIG_UPDATED', `تحديث سياسات المنصة (العمولة: ${updated.commissionRate}%، الحد الأدنى: ${updated.minPayoutThreshold} ج.م)`);
+      return true;
+    } catch (err) {
+      setPlatformConfig(prevConfig);
+      console.error('Failed to persist platform settings to VPS:', err);
+      alert('تعذر الاتصال بقاعدة البيانات لحفظ الإعدادات');
+      return false;
+    }
   };
 
   const replyToReview = () => {};
@@ -1534,7 +1621,6 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       value={{
         currentUser,
         isHydrated,
-        isLiveDbReady,
         impersonatedByAdmin,
         switchRole,
         impersonateUser,
@@ -1542,6 +1628,8 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         loginUser,
         logout,
         isLoadingLiveDb,
+        isLiveDbReady,
+        dbError,
         refreshLMSData,
         studentGradeId,
         setStudentGradeId,

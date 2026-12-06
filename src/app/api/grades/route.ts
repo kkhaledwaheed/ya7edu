@@ -15,14 +15,17 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { nameAr, nameEn, stage = 'المرحلة الثانوية', description = '' } = await request.json();
-    const id = `grade_sec_${Date.now()}`;
+    const { id: providedId, nameAr, nameEn, stage = 'المرحلة الثانوية', description = '' } = await request.json();
+    if (!nameAr || !String(nameAr).trim()) {
+      return NextResponse.json({ success: false, error: 'اسم الصف الدراسي مطلوب' }, { status: 400 });
+    }
+    const id = providedId || `grade_sec_${Date.now()}`;
 
     const newGrade = await prisma.academicGrade.create({
       data: {
         id,
-        nameAr,
-        nameEn: nameEn || nameAr,
+        nameAr: String(nameAr).trim(),
+        nameEn: (nameEn || nameAr).trim(),
         stage,
         description
       }

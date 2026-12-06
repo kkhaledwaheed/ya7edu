@@ -24,7 +24,10 @@ export async function GET() {
     const users = await prisma.user.findMany({
       include: {
         profile: true,
-        grade: true
+        grade: true,
+        authoredContents: {
+          select: { gradeId: true, subjectId: true }
+        }
       },
       orderBy: { createdAt: 'asc' }
     });
@@ -116,28 +119,60 @@ export async function GET() {
           platformCommissionRate: 15.0,
           payoutMinimumThreshold: 50.0,
           bannerAnnouncement: '🚀 مرحباً بكم في منصة YA7EDU الرقمية الذكية - العام الدراسي 2026',
+          bannerEnabled: true,
           isMaintenanceMode: false
         }
       });
     }
 
+    // 11. Fetch recent audit logs
+    const auditLogs = await prisma.auditLog.findMany({
+      include: { user: { select: { name: true, role: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 50
+    });
+
     // Format safe users list
-    const safeUsers = users.map(u => ({
-      id: u.id,
-      name: u.name,
-      email: u.email,
-      phone: u.phone || undefined,
-      role: u.role as any,
-      status: u.status as any,
-      avatar: u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      headline: u.headline || undefined,
-      bio: u.bio || undefined,
-      gradeId: (u.gradeId || undefined) as any,
-      validityType: u.validityType as any,
-      validityDurationLabel: u.validityDurationLabel || undefined,
-      validityExpiresAt: u.validityExpiresAt ? u.validityExpiresAt.toISOString() : undefined,
-      joinedAt: u.joinedAt.toISOString()
-    }));
+    const safeUsers = users.map(u => {
+      let assignedGradeIds: string[] | undefined = undefined;
+      let assignedSubjectIds: string[] | undefined = undefined;
+      try {
+        if (u.assignedGradeIdsJson) assignedGradeIds = JSON.parse(u.assignedGradeIdsJson);
+      } catch {}
+      try {
+        if (u.assignedSubjectIdsJson) assignedSubjectIds = JSON.parse(u.assignedSubjectIdsJson);
+      } catch {}
+
+      if (u.role === 'INSTRUCTOR') {
+        if (!assignedGradeIds || assignedGradeIds.length === 0) {
+          const derivedGrades = Array.from(new Set(u.authoredContents.map(c => c.gradeId).filter(Boolean)));
+          assignedGradeIds = derivedGrades.length > 0 ? derivedGrades : u.gradeId ? [u.gradeId] : ['grade_sec_3'];
+        }
+        if (!assignedSubjectIds || assignedSubjectIds.length === 0) {
+          const derivedSubjects = Array.from(new Set(u.authoredContents.map(c => c.subjectId).filter(Boolean)));
+          if (derivedSubjects.length > 0) assignedSubjectIds = derivedSubjects;
+        }
+      }
+
+      return {
+        id: u.id,
+        name: u.name,
+        email: u.email,
+        phone: u.phone || undefined,
+        role: u.role as any,
+        status: u.status as any,
+        avatar: u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+        headline: u.headline || undefined,
+        bio: u.bio || undefined,
+        gradeId: (u.gradeId || undefined) as any,
+        assignedGradeIds: assignedGradeIds as any,
+        assignedSubjectIds,
+        validityType: u.validityType as any,
+        validityDurationLabel: u.validityDurationLabel || undefined,
+        validityExpiresAt: u.validityExpiresAt ? u.validityExpiresAt.toISOString() : undefined,
+        joinedAt: u.joinedAt.toISOString()
+      };
+    });
 
     // Format formatted instructor contents
     const formattedContents = instructorContents.map(c => ({
@@ -174,6 +209,7 @@ export async function GET() {
         pageCount: b.pageCount,
         fileSize: b.fileSize,
         downloadUrl: b.downloadUrl || '#',
+        uploadDate: b.uploadDate,
         format: b.format as any,
         isFree: b.isFree,
         type: 'BOOKLET' as const,
@@ -211,6 +247,8 @@ export async function GET() {
         pageCount: b.pageCount,
         fileSize: b.fileSize,
         downloadUrl: b.downloadUrl || '#',
+        uploadDate: b.uploadDate,
+        isExclusive: true,
         isFree: b.isFree,
         type: 'YA7EDU_EXCLUSIVE' as const
       }))
@@ -358,9 +396,43 @@ export async function GET() {
         commissionRate: systemConfig.platformCommissionRate,
         minPayoutThreshold: systemConfig.payoutMinimumThreshold,
         bannerText: systemConfig.bannerAnnouncement || '',
-        bannerEnabled: Boolean(systemConfig.bannerAnnouncement && systemConfig.bannerAnnouncement.trim().length > 0),
+        bannerEnabled: Boolean(systemConfig.bannerEnabled),
         maintenanceMode: Boolean(systemConfig.isMaintenanceMode)
-      }
+      },
+      studentExamAttempts: attempts.map(a => {
+        let parsedAnswers: Record<string, number> = {};
+        try {
+          if (a.answers) parsedAnswers = JSON.parse(a.answers);
+        } catch {}
+        return {
+          id: a.id,
+          examId: a.examId,
+          studentId: a.studentId,
+          studentName: a.student?.name || a.studentName || 'طالب',
+          startedAt: a.startedAt.toISOString(),
+          submittedAt: a.submittedAt ? a.submittedAt.toISOString() : undefined,
+          answers: parsedAnswers,
+          totalScore: a.totalScore,
+          maxScore: a.maxScore,
+          scorePercent: a.scorePercent,
+          passed: a.passed,
+          isUnlocked: a.isUnlocked
+        };
+      }),
+      auditLogs: auditLogs.map(log => {
+        let meta: any = {};
+        try {
+          if (log.metadata) meta = JSON.parse(log.metadata);
+        } catch {}
+        return {
+          id: log.id,
+          actorName: meta.actorName || log.user?.name || 'إدارة المنصة',
+          actorRole: meta.actorRole || log.user?.role || 'ADMIN',
+          action: log.action,
+          details: meta.details || log.entityType,
+          timestamp: log.createdAt.toISOString()
+        };
+      })
     }, {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'

@@ -89,8 +89,9 @@ export default function AdminUsersPage() {
     router.push(dest);
   };
 
-  const handleApproveInstructor = (userId: string, name: string) => {
-    approveInstructorOnboarding(userId);
+  const handleApproveInstructor = async (userId: string, name: string) => {
+    const ok = await approveInstructorOnboarding(userId);
+    if (!ok) return;
     setAlertNotice(`تمت الموافقة بنجاح على انضمام ${name} كمعلم معتمد على منصة YA7EDU!`);
     confetti({
       particleCount: 80,
@@ -445,7 +446,12 @@ export default function AdminUsersPage() {
                     <td className="py-3.5 px-4">
                       <select
                         value={user.role}
-                        onChange={e => changeUserRole(user.id, e.target.value as UserRole)}
+                        onChange={async e => {
+                          const ok = await changeUserRole(user.id, e.target.value as UserRole);
+                          if (ok) {
+                            setAlertNotice(`تم تغيير صلاحية "${user.name}" في قاعدة البيانات بنجاح.`);
+                          }
+                        }}
                         className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-900 font-medium focus:outline-none focus:bg-white focus:border-blue-500"
                       >
                         <option value="ADMIN">ADMIN</option>
@@ -523,7 +529,16 @@ export default function AdminUsersPage() {
                     <td className="py-3.5 px-4 text-left">
                       {!isCurrentUser && (
                         <button
-                          onClick={() => toggleUserStatus(user.id)}
+                          onClick={async () => {
+                            const ok = await toggleUserStatus(user.id);
+                            if (ok) {
+                              setAlertNotice(
+                                user.status === 'ACTIVE'
+                                  ? `تم تعليق حساب "${user.name}" في قاعدة البيانات.`
+                                  : `تم إعادة تفعيل حساب "${user.name}" في قاعدة البيانات.`
+                              );
+                            }
+                          }}
                           className={`px-3 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
                             user.status === 'ACTIVE'
                               ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200'

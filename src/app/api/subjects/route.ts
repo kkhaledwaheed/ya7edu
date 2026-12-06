@@ -15,14 +15,17 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const { nameAr, nameEn, gradeId, icon = 'BookOpen', color = '#2563eb', description = '' } = await request.json();
-    const id = `subj_${Date.now()}`;
+    const { id: providedId, nameAr, nameEn, gradeId, icon = 'BookOpen', color = '#2563eb', description = '' } = await request.json();
+    if (!nameAr || !gradeId) {
+      return NextResponse.json({ success: false, error: 'اسم المادة والصف الدراسي مطلوبان' }, { status: 400 });
+    }
+    const id = providedId || `subj_${Date.now()}`;
 
     const newSubj = await prisma.subject.create({
       data: {
         id,
-        nameAr,
-        nameEn: nameEn || nameAr,
+        nameAr: String(nameAr).trim(),
+        nameEn: (nameEn || nameAr).trim(),
         gradeId,
         icon,
         color,
@@ -38,7 +41,7 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const { id, nameAr, nameEn, icon, color, description } = await request.json();
+    const { id, nameAr, nameEn, gradeId, icon, color, description } = await request.json();
     if (!id) return NextResponse.json({ success: false, error: 'Missing subject id' }, { status: 400 });
 
     const updated = await prisma.subject.update({
@@ -46,6 +49,7 @@ export async function PUT(request: Request) {
       data: {
         nameAr: nameAr || undefined,
         nameEn: nameEn || undefined,
+        gradeId: gradeId || undefined,
         icon: icon || undefined,
         color: color || undefined,
         description: description !== undefined ? description : undefined

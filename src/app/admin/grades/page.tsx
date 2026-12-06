@@ -147,31 +147,33 @@ export default function AdminGradesPage() {
     setGradeModalOpen(true);
   };
 
-  const handleSaveGrade = (e: React.FormEvent) => {
+  const handleSaveGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!gradeNameAr.trim()) return;
 
     if (editingGrade) {
-      updateGrade(editingGrade.id, {
+      const ok = await updateGrade(editingGrade.id, {
         nameAr: gradeNameAr.trim(),
         nameEn: gradeNameEn.trim() || gradeNameAr.trim(),
         stage: gradeStage.trim(),
         description: gradeDescription.trim()
       });
+      if (!ok) return;
     } else {
-      const created = addGrade({
+      const created = await addGrade({
         nameAr: gradeNameAr.trim(),
         nameEn: gradeNameEn.trim() || gradeNameAr.trim(),
         stage: gradeStage.trim(),
         description: gradeDescription.trim()
       });
+      if (!created) return;
       setSelectedGradeId(created.id);
     }
 
     setGradeModalOpen(false);
   };
 
-  const handleDeleteGrade = (gradeId: string, gradeName: string, e: React.MouseEvent) => {
+  const handleDeleteGrade = async (gradeId: string, gradeName: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (academicGrades.length <= 1) {
       alert('لا يمكن حذف هذا الصف لأنه الصف الوحيد المتبقي على المنصة!');
@@ -183,10 +185,12 @@ export default function AdminGradesPage() {
         `هل أنت متأكد من حذف (${gradeName})؟ سيتم حذف جميع المواد الدراسية التابعة له نهائياً!`
       )
     ) {
-      deleteGrade(gradeId);
-      const remaining = academicGrades.filter(g => g.id !== gradeId);
-      if (remaining.length > 0) {
-        setSelectedGradeId(remaining[0].id);
+      const ok = await deleteGrade(gradeId);
+      if (ok) {
+        const remaining = academicGrades.filter(g => g.id !== gradeId);
+        if (remaining.length > 0) {
+          setSelectedGradeId(remaining[0].id);
+        }
       }
     }
   };
@@ -214,12 +218,12 @@ export default function AdminGradesPage() {
     setSubjectModalOpen(true);
   };
 
-  const handleSaveSubject = (e: React.FormEvent) => {
+  const handleSaveSubject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!subjectNameAr.trim()) return;
 
     if (editingSubject) {
-      updateSubject(editingSubject.id, {
+      const ok = await updateSubject(editingSubject.id, {
         nameAr: subjectNameAr.trim(),
         nameEn: subjectNameEn.trim() || subjectNameAr.trim(),
         gradeId: subjectGradeId,
@@ -227,8 +231,9 @@ export default function AdminGradesPage() {
         color: subjectColor,
         description: subjectDescription.trim()
       });
+      if (!ok) return;
     } else {
-      addSubject({
+      const created = await addSubject({
         nameAr: subjectNameAr.trim(),
         nameEn: subjectNameEn.trim() || subjectNameAr.trim(),
         gradeId: subjectGradeId,
@@ -236,6 +241,7 @@ export default function AdminGradesPage() {
         color: subjectColor,
         description: subjectDescription.trim()
       });
+      if (!created) return;
       // Ensure we view the grade to which the subject was added
       setSelectedGradeId(subjectGradeId);
     }
@@ -243,9 +249,9 @@ export default function AdminGradesPage() {
     setSubjectModalOpen(false);
   };
 
-  const handleDeleteSubject = (subId: string, subName: string) => {
+  const handleDeleteSubject = async (subId: string, subName: string) => {
     if (confirm(`هل أنت متأكد من حذف مادة (${subName}) من هذا الصف؟`)) {
-      deleteSubject(subId);
+      await deleteSubject(subId);
     }
   };
 
@@ -257,11 +263,13 @@ export default function AdminGradesPage() {
     setMoveModalOpen(true);
   };
 
-  const handleConfirmMove = () => {
+  const handleConfirmMove = async () => {
     if (!movingSubject || !targetMoveGradeId) return;
-    updateSubject(movingSubject.id, { gradeId: targetMoveGradeId });
-    setMoveModalOpen(false);
-    setMovingSubject(null);
+    const ok = await updateSubject(movingSubject.id, { gradeId: targetMoveGradeId });
+    if (ok) {
+      setMoveModalOpen(false);
+      setMovingSubject(null);
+    }
   };
 
   // Instructors count

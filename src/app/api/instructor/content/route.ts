@@ -319,6 +319,33 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, message: 'تم حذف الباب الدراسي بنجاح من قاعدة البيانات' });
     }
 
+    // -------------------------------------------------------------
+    // 9. UPDATE EXAM
+    // -------------------------------------------------------------
+    if (action === 'UPDATE_EXAM') {
+      const { examId, updates } = body;
+      if (!examId) {
+        return NextResponse.json({ success: false, error: 'معرّف الامتحان مطلوب' }, { status: 400 });
+      }
+
+      const updatedExam = await prisma.instructorExam.update({
+        where: { id: examId },
+        data: {
+          title: updates?.title !== undefined ? updates.title : undefined,
+          description: updates?.description !== undefined ? updates.description : undefined,
+          durationMinutes: updates?.durationMinutes !== undefined ? Number(updates.durationMinutes) : undefined,
+          passingPercent: updates?.passingPercent !== undefined ? Number(updates.passingPercent) : undefined,
+          isPublished: updates?.isPublished !== undefined ? Boolean(updates.isPublished) : undefined,
+          hideResultUntilDurationEnds:
+            updates?.hideResultUntilDurationEnds !== undefined
+              ? Boolean(updates.hideResultUntilDurationEnds)
+              : undefined
+        }
+      });
+
+      return NextResponse.json({ success: true, exam: updatedExam });
+    }
+
     return NextResponse.json({ success: false, error: 'الإجراء المطلوب غير معروف' }, { status: 400 });
   } catch (error: any) {
     console.error('Content update error:', error);

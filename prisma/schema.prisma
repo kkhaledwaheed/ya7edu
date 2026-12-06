@@ -71,6 +71,8 @@ model User {
   validityType          String                 @default("LIFETIME") // "LIFETIME" | "TIME_LIMITED"
   validityDurationLabel String?
   validityExpiresAt     DateTime?
+  assignedGradeIdsJson  String?                @db.Text
+  assignedSubjectIdsJson String?               @db.Text
   joinedAt              DateTime               @default(now())
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
@@ -246,7 +248,7 @@ model BookletItem {
   chapterTitle    String?
   pageCount       Int?              @default(24)
   fileSize        String?           @default("14.2 MB")
-  downloadUrl     String?           @db.Text
+  downloadUrl     String?           @db.LongText
   type            String            @default("BOOKLET") // "BOOKLET" | "REVISION" | "YA7EDU_EXCLUSIVE"
   uploadDate      String
   isExclusive     Boolean           @default(false)
@@ -552,6 +554,7 @@ model SystemConfig {
   platformCommissionRate Float    @default(15.0)
   payoutMinimumThreshold Float    @default(50.0)
   bannerAnnouncement     String?  @default("🚀 مرحباً بكم في منصة YA7EDU الرقمية الذكية - العام الدراسي 2026")
+  bannerEnabled          Boolean  @default(true)
   isMaintenanceMode      Boolean  @default(false)
   updatedAt              DateTime @updatedAt
 }

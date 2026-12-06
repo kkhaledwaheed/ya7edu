@@ -50,7 +50,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     activeGradeDetails,
     logout,
     isHydrated,
-    isLiveDbReady
+    isLiveDbReady,
+    dbError,
+    refreshLMSData
   } = useLMS();
 
   const pathname = usePathname();
@@ -390,7 +392,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
             ) : (
-              children
+              <>
+                {dbError && (
+                  <div className="mb-6 p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      تعذر الاتصال بقاعدة بيانات السيرفر: <span className="font-mono">{dbError}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => refreshLMSData()}
+                      className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold shrink-0 cursor-pointer"
+                    >
+                      إعادة المحاولة
+                    </button>
+                  </div>
+                )}
+                {children}
+              </>
             )}
           </main>
         </div>

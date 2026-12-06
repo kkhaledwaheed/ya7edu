@@ -14,6 +14,7 @@ export async function GET() {
           platformCommissionRate: 15.0,
           payoutMinimumThreshold: 50.0,
           bannerAnnouncement: '🚀 مرحباً بكم في منصة YA7EDU الرقمية الذكية - العام الدراسي 2026',
+          bannerEnabled: true,
           isMaintenanceMode: false
         }
       });
@@ -25,7 +26,7 @@ export async function GET() {
         commissionRate: config.platformCommissionRate,
         minPayoutThreshold: config.payoutMinimumThreshold,
         bannerText: config.bannerAnnouncement || '',
-        bannerEnabled: Boolean(config.bannerAnnouncement && config.bannerAnnouncement.trim().length > 0),
+        bannerEnabled: Boolean(config.bannerEnabled),
         maintenanceMode: Boolean(config.isMaintenanceMode)
       }
     });
@@ -49,21 +50,29 @@ export async function POST(request: Request) {
       maintenanceMode
     } = body;
 
-    const bannerAnnouncement = bannerEnabled ? (bannerText || '') : '';
+    const rate = commissionRate !== undefined && !Number.isNaN(Number(commissionRate)) ? Number(commissionRate) : 15;
+    const minThresh =
+      minPayoutThreshold !== undefined && !Number.isNaN(Number(minPayoutThreshold))
+        ? Number(minPayoutThreshold)
+        : 50;
+    const enabled = bannerEnabled !== undefined ? Boolean(bannerEnabled) : true;
+    const text = bannerText !== undefined ? String(bannerText) : '';
 
     const updated = await prisma.systemConfig.upsert({
       where: { id: 'default' },
       update: {
-        platformCommissionRate: Number(commissionRate) !== undefined ? Number(commissionRate) : 15,
-        payoutMinimumThreshold: Number(minPayoutThreshold) !== undefined ? Number(minPayoutThreshold) : 50,
-        bannerAnnouncement,
+        platformCommissionRate: rate,
+        payoutMinimumThreshold: minThresh,
+        bannerAnnouncement: text,
+        bannerEnabled: enabled,
         isMaintenanceMode: Boolean(maintenanceMode)
       },
       create: {
         id: 'default',
-        platformCommissionRate: Number(commissionRate) !== undefined ? Number(commissionRate) : 15,
-        payoutMinimumThreshold: Number(minPayoutThreshold) !== undefined ? Number(minPayoutThreshold) : 50,
-        bannerAnnouncement,
+        platformCommissionRate: rate,
+        payoutMinimumThreshold: minThresh,
+        bannerAnnouncement: text,
+        bannerEnabled: enabled,
         isMaintenanceMode: Boolean(maintenanceMode)
       }
     });
@@ -74,7 +83,7 @@ export async function POST(request: Request) {
         commissionRate: updated.platformCommissionRate,
         minPayoutThreshold: updated.payoutMinimumThreshold,
         bannerText: updated.bannerAnnouncement || '',
-        bannerEnabled: Boolean(updated.bannerAnnouncement && updated.bannerAnnouncement.trim().length > 0),
+        bannerEnabled: Boolean(updated.bannerEnabled),
         maintenanceMode: Boolean(updated.isMaintenanceMode)
       }
     });
@@ -86,4 +95,3 @@ export async function POST(request: Request) {
     );
   }
 }
-

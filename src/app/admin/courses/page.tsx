@@ -46,8 +46,9 @@ export default function AdminCourseGovernancePage() {
     return true;
   });
 
-  const handleApprove = (course: Course) => {
-    updateCourseStatus(course.id, 'APPROVED');
+  const handleApprove = async (course: Course) => {
+    const ok = await updateCourseStatus(course.id, 'APPROVED');
+    if (!ok) return;
     setNotification(`تم اعتماد منهج "${course.title}" ونشره رسمياً للطلاب!`);
     confetti({
       particleCount: 90,
@@ -62,10 +63,11 @@ export default function AdminCourseGovernancePage() {
     setRejectModalOpen(true);
   };
 
-  const handleConfirmReject = (e: React.FormEvent) => {
+  const handleConfirmReject = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCourseForReject) return;
-    updateCourseStatus(selectedCourseForReject.id, 'REJECTED', rejectionFeedback);
+    const ok = await updateCourseStatus(selectedCourseForReject.id, 'REJECTED', rejectionFeedback);
+    if (!ok) return;
     setRejectModalOpen(false);
     setNotification(`تم رفض منهج "${selectedCourseForReject.title}" وإرسال الملاحظات للمعلم.`);
   };

@@ -6,7 +6,7 @@ import { DollarSign, CheckCircle2, XCircle, Clock, AlertCircle } from 'lucide-re
 import confetti from 'canvas-confetti';
 
 export default function AdminPayoutsPage() {
-  const { payoutRequests, approvePayout, rejectPayout } = useLMS();
+  const { payoutRequests, approvePayout, rejectPayout, platformConfig } = useLMS();
   const [notification, setNotification] = useState<string | null>(null);
 
   const pendingPayouts = payoutRequests.filter(p => p.status === 'PENDING');
@@ -15,8 +15,9 @@ export default function AdminPayoutsPage() {
   const pendingTotal = pendingPayouts.reduce((a, b) => a + b.amount, 0);
   const paidTotal = pastPayouts.filter(p => p.status === 'PAID').reduce((a, b) => a + b.amount, 0);
 
-  const handleApprove = (id: string, name: string, amount: number) => {
-    approvePayout(id);
+  const handleApprove = async (id: string, name: string, amount: number) => {
+    const ok = await approvePayout(id);
+    if (!ok) return;
     setNotification(`تمت الموافقة على تحويل طلب السحب #${id} بمبلغ ${amount.toLocaleString()} ج.م للمعلم ${name} عبر انستاباي/فودافون كاش!`);
     confetti({
       particleCount: 80,
@@ -25,8 +26,9 @@ export default function AdminPayoutsPage() {
     });
   };
 
-  const handleReject = (id: string, name: string) => {
-    rejectPayout(id);
+  const handleReject = async (id: string, name: string) => {
+    const ok = await rejectPayout(id);
+    if (!ok) return;
     setNotification(`تم رفض طلب السحب #${id} الخاص بالمعلم ${name}.`);
   };
 
@@ -73,7 +75,9 @@ export default function AdminPayoutsPage() {
 
         <div className="p-6 rounded-3xl bg-white border border-slate-200 shadow-sm">
           <div className="text-xs text-slate-500">الحد الأدنى لطلب السحب</div>
-          <div className="text-3xl font-extrabold text-slate-900 mt-2">1,000 ج.م</div>
+          <div className="text-3xl font-extrabold text-slate-900 mt-2">
+            {(platformConfig.minPayoutThreshold || 50).toLocaleString()} ج.م
+          </div>
           <div className="text-xs text-blue-600 mt-1">محدد في سياسة المنصة</div>
         </div>
       </div>

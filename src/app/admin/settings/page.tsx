@@ -20,14 +20,15 @@ export default function AdminSettingsPage() {
     setBannerEnabled(platformConfig.bannerEnabled);
   }, [platformConfig]);
 
-  const handleSaveSettings = (e: React.FormEvent) => {
+  const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    updatePlatformConfig({
+    const ok = await updatePlatformConfig({
       commissionRate,
       minPayoutThreshold: minThreshold,
       bannerText,
       bannerEnabled
     });
+    if (!ok) return;
     setSavedAlert(true);
     setTimeout(() => setSavedAlert(false), 3000);
   };
@@ -85,7 +86,7 @@ export default function AdminSettingsPage() {
             </label>
             <input
               type="number"
-              min="100"
+              min="0"
               value={minThreshold}
               onChange={e => setMinThreshold(parseFloat(e.target.value) || 0)}
               className="w-full bg-white border border-slate-300 rounded-xl px-4 py-2.5 text-slate-900 font-mono text-sm focus:outline-none focus:border-blue-500"

@@ -39,7 +39,7 @@ import {
 } from '@/lib/mock-data/analytics';
 
 export default function AdminOverviewPage() {
-  const { courses, payoutRequests, users, vouchers, subscriptions } = useLMS();
+  const { courses, payoutRequests, users, vouchers, subscriptions, platformConfig } = useLMS();
 
   const pendingCourses = courses.filter(c => c.status === 'PENDING_REVIEW');
   const pendingPayouts = payoutRequests.filter(p => p.status === 'PENDING');
@@ -195,7 +195,7 @@ export default function AdminOverviewPage() {
 
         <div className="p-5 rounded-3xl bg-white border border-slate-200 hover:border-blue-300 transition shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">نسبة عمولة المنصة (15%)</span>
+            <span className="text-xs font-medium text-slate-500">نسبة عمولة المنصة ({platformConfig.commissionRate}%)</span>
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
               <TrendingUp className="w-5 h-5" />
             </div>

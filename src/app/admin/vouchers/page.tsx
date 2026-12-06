@@ -42,6 +42,20 @@ export default function AdminVouchersPage() {
   const [selectedDuration, setSelectedDuration] = useState<VoucherDuration>('1_MONTH');
   const [cardPrice, setCardPrice] = useState('180 ج.م');
   const [batchCount, setBatchCount] = useState(10);
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  useEffect(() => {
+    if (instructors.length > 0 && !instructors.some(i => i.id === selectedInstructorId)) {
+      setSelectedInstructorId(instructors[0].id);
+    }
+  }, [instructors, selectedInstructorId]);
+
+  useEffect(() => {
+    const gradeSubjects = allSubjects.filter(s => s.gradeId === selectedGradeId);
+    if (gradeSubjects.length > 0 && !gradeSubjects.some(s => s.id === selectedSubjectId)) {
+      setSelectedSubjectId(gradeSubjects[0].id);
+    }
+  }, [allSubjects, selectedGradeId, selectedSubjectId]);
 
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,9 +71,10 @@ export default function AdminVouchersPage() {
   const currentInstructor = instructors.find(i => i.id === selectedInstructorId) || instructors[0];
 
   // توليد دفعة كروت جديدة
-  const handleGenerate = (e: React.FormEvent) => {
+  const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newCards = generateVouchers(
+    setIsGenerating(true);
+    const newCards = await generateVouchers(
       selectedInstructorId,
       selectedSubjectId,
       selectedGradeId,
@@ -67,8 +82,11 @@ export default function AdminVouchersPage() {
       batchCount,
       cardPrice
     );
+    setIsGenerating(false);
 
-    setNotification(`تم توليد دفعة جديدة مكونة من ${newCards.length} كارت شحن بنجاح! جاهزة الآن للطباعة أو الاستخدام.`);
+    if (!newCards || newCards.length === 0) return;
+
+    setNotification(`تم توليد وحفظ ${newCards.length} كارت شحن في قاعدة البيانات بنجاح! جاهزة الآن للطباعة أو الاستخدام.`);
     setPrintCardsList(newCards);
     confetti({
       particleCount: 90,
@@ -171,8 +189,8 @@ export default function AdminVouchersPage() {
 
       {/* نموذج توليد كروت الشحن (Voucher Generator Form) */}
       <form onSubmit={handleGenerate} className="p-6 sm:p-7 rounded-3xl bg-white border border-slate-200 shadow-sm space-y-5 shadow-xl">
-        <div className="flex items-center justify-between border-b border-gray-800/80 pb-3">
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <PlusCircle className="w-5 h-5 text-blue-600" />
             <span>توليد دفعة كروت شحن لمعلم محدد</span>
           </h2>
@@ -280,16 +298,17 @@ export default function AdminVouchersPage() {
               max="200"
               value={batchCount}
               onChange={e => setBatchCount(parseInt(e.target.value) || 1)}
-              className="w-20 bg-white border border-slate-200 rounded-lg px-2 py-1 text-white font-mono text-center text-xs focus:outline-none focus:border-blue-500"
+              className="w-20 bg-white border border-slate-300 rounded-lg px-2 py-1 text-slate-900 font-mono text-center text-xs focus:outline-none focus:border-blue-500"
             />
           </div>
 
           <button
             type="submit"
-            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-gray-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition shrink-0"
+            disabled={isGenerating}
+            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 text-gray-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-amber-500/20 transition shrink-0 disabled:opacity-60"
           >
             <Sparkles className="w-4 h-4" />
-            <span>إصدار وتوليد الكروت فوراً ({batchCount} كارت)</span>
+            <span>{isGenerating ? 'جاري التوليد والحفظ...' : `إصدار وتوليد الكروت فوراً (${batchCount} كارت)`}</span>
           </button>
         </div>
       </form>
@@ -297,7 +316,7 @@ export default function AdminVouchersPage() {
       {/* سجل كروت الشحن في المنصة */}
       <div className="space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+          <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
             <Ticket className="w-5 h-5 text-blue-600" />
             <span>سجل كروت الشحن الصادرة ({filteredVouchers.length} كارت)</span>
           </h2>

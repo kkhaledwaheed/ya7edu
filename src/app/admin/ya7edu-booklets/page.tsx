@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useLMS } from '@/context/lms-context';
 import {
   Sparkles,
@@ -43,6 +43,12 @@ export default function AdminYa7eduBookletsPage() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    if (instructorContents.length > 0 && !instructorContents.some(c => c.id === targetContentId)) {
+      setTargetContentId(instructorContents[0].id);
+    }
+  }, [instructorContents, targetContentId]);
+
   // Get all YA7EDU exclusive booklets across all instructor contents
   const allExclusiveBooklets = instructorContents.flatMap(c =>
     (c.ya7eduBooklets || []).map(b => ({
@@ -59,38 +65,55 @@ export default function AdminYa7eduBookletsPage() {
     b.instructorName.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setUploadedFileName(file.name);
-      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
-      setUploadedFileSize(`${sizeMb} MB`);
-      setIsUploading(true);
-      setUploadProgress(25);
+    if (!file) return;
 
-      const objectUrl = URL.createObjectURL(file);
-      setUploadedFileUrl(objectUrl);
+    setUploadedFileName(file.name);
+    const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+    setUploadedFileSize(`${sizeMb} MB`);
+    setIsUploading(true);
+    setUploadProgress(30);
 
-      if (!titleAr) {
-        setTitleAr(file.name.replace(/\.pdf$/i, ''));
-      }
+    if (!titleAr) {
+      setTitleAr(file.name.replace(/\.pdf$/i, ''));
+    }
 
-      setTimeout(() => setUploadProgress(70), 250);
-      setTimeout(() => {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/files/upload', {
+        method: 'POST',
+        body: formData
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.url) {
+        setUploadedFileUrl(data.url);
         setUploadProgress(100);
-        setIsUploading(false);
-      }, 500);
+      } else {
+        alert(data?.error || 'تعذر رفع ملف المذكرة إلى السيرفر');
+        setUploadedFileName(null);
+        setUploadedFileUrl(null);
+      }
+    } catch (err) {
+      console.error('Upload PDF error:', err);
+      alert('حدث خطأ أثناء رفع ملف المذكرة');
+      setUploadedFileName(null);
+      setUploadedFileUrl(null);
+    } finally {
+      setIsUploading(false);
     }
   };
 
-  const handleCreateBooklet = (e: React.FormEvent) => {
+  const handleCreateBooklet = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!titleAr.trim()) return alert('يرجى إدخال اسم المذكرة الحصرية');
+    if (isUploading) return alert('يرجى الانتظار حتى يكتمل رفع الملف...');
 
     const targetContent = instructorContents.find(c => c.id === targetContentId) || instructorContents[0];
-    if (!targetContent) return;
+    if (!targetContent) return alert('لا يوجد معلم أو مادة متاحة للنشر عليها');
 
-    addBookletItem(targetContent.id, {
+    await addBookletItem(targetContent.id, {
       titleAr: titleAr.trim(),
       titleEn: titleEn.trim() || 'YA7EDU Official VIP Handout',
       pageCount: Number(pages) || 40,
@@ -110,15 +133,15 @@ export default function AdminYa7eduBookletsPage() {
     setUploadProgress(0);
     if (fileInputRef.current) fileInputRef.current.value = '';
 
-    setAlertMsg('تم إصدار ونشر مذكرة YA7EDU الحصرية بنجاح!');
+    setAlertMsg('تم إصدار ونشر مذكرة YA7EDU الحصرية وحفظها في قاعدة البيانات بنجاح!');
     confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 } });
     setTimeout(() => setAlertMsg(null), 3000);
   };
 
-  const handleDelete = (contentId: string, itemId: string, itemTitle: string) => {
+  const handleDelete = async (contentId: string, itemId: string, itemTitle: string) => {
     if (confirm(`هل أنت متأكد من حذف المذكرة الحصرية "${itemTitle}"؟`)) {
-      deleteBookletItem(contentId, itemId);
-      setAlertMsg('تم حذف المذكرة بنجاح.');
+      await deleteBookletItem(contentId, itemId);
+      setAlertMsg('تم حذف المذكرة نهائياً من قاعدة البيانات.');
       setTimeout(() => setAlertMsg(null), 2500);
     }
   };

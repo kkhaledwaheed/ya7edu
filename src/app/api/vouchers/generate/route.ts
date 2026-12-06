@@ -92,6 +92,9 @@ export async function POST(request: Request) {
         subjectName: v.subject?.nameAr || 'المادة',
         gradeId: v.gradeId,
         duration: v.duration,
+        durationLabelEn: v.durationLabelEn,
+        durationLabelAr: v.durationLabelAr,
+        batchId: v.batchId,
         priceLabel: v.priceLabel,
         status: v.status,
         expiresAt: v.expiresAt.toISOString()
