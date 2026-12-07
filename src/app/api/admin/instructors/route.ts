@@ -16,8 +16,15 @@ export async function POST(request: Request) {
       assignedSubjectIds = ['subj_g3_phys'],
       validityType = 'LIFETIME',
       validityDurationLabel = 'مفتوح مدى الحياة',
-      validityExpiresAt = null
+      validityExpiresAt = null,
+      priceMonthly = 180,
+      priceTerm = 450,
+      priceYear = 800
     } = data;
+
+    const cleanMonthly = Number(priceMonthly) > 0 ? Number(priceMonthly) : 180;
+    const cleanTerm = Number(priceTerm) > 0 ? Number(priceTerm) : 450;
+    const cleanYear = Number(priceYear) > 0 ? Number(priceYear) : 800;
 
     if (!name || !email) {
       return NextResponse.json(
@@ -106,9 +113,9 @@ export async function POST(request: Request) {
           subjectName: subject.nameAr,
           gradeId: subject.gradeId,
           term: 'Full Year',
-          priceMonthly: 180,
-          priceTerm: 450,
-          priceYear: 800,
+          priceMonthly: cleanMonthly,
+          priceTerm: cleanTerm,
+          priceYear: cleanYear,
           rating: 5.0,
           totalSubscribers: 0,
           bioAr: `المحتوى المعتمد للأستاذ ${name.trim()} على منصة YA7EDU.`
@@ -133,9 +140,14 @@ export async function POST(request: Request) {
         subjectId: newContent.subjectId,
         subjectName: newContent.subjectName,
         gradeId: newContent.gradeId,
+        term: newContent.term,
         rating: newContent.rating,
         totalSubscribers: newContent.totalSubscribers,
+        priceMonthly: newContent.priceMonthly,
+        priceTerm: newContent.priceTerm,
+        priceYear: newContent.priceYear,
         monthlyPrice: newContent.priceMonthly,
+        bioAr: newContent.bioAr || '',
         chapters: [
           {
             id: defaultChapter.id,
@@ -193,7 +205,10 @@ export async function PUT(request: Request) {
       validityExpiresAt,
       assignedGradeIds,
       assignedSubjectIds,
-      status
+      status,
+      priceMonthly,
+      priceTerm,
+      priceYear
     } = data;
 
     if (!instructorId) {
@@ -236,6 +251,24 @@ export async function PUT(request: Request) {
       data: updateData
     });
 
+    // Update existing InstructorContent prices if provided
+    const hasPriceUpdate =
+      priceMonthly !== undefined || priceTerm !== undefined || priceYear !== undefined;
+    if (hasPriceUpdate) {
+      await prisma.instructorContent.updateMany({
+        where: { instructorId },
+        data: {
+          priceMonthly: priceMonthly !== undefined ? Number(priceMonthly) : undefined,
+          priceTerm: priceTerm !== undefined ? Number(priceTerm) : undefined,
+          priceYear: priceYear !== undefined ? Number(priceYear) : undefined
+        }
+      });
+    }
+
+    const cleanMonthly = priceMonthly !== undefined && Number(priceMonthly) > 0 ? Number(priceMonthly) : 180;
+    const cleanTerm = priceTerm !== undefined && Number(priceTerm) > 0 ? Number(priceTerm) : 450;
+    const cleanYear = priceYear !== undefined && Number(priceYear) > 0 ? Number(priceYear) : 800;
+
     // Ensure InstructorContent exists for newly assigned subjects
     const createdContents: any[] = [];
     if (Array.isArray(assignedSubjectIds)) {
@@ -260,9 +293,9 @@ export async function PUT(request: Request) {
                 subjectName: subject.nameAr,
                 gradeId: subject.gradeId,
                 term: 'Full Year',
-                priceMonthly: 180,
-                priceTerm: 450,
-                priceYear: 800,
+                priceMonthly: cleanMonthly,
+                priceTerm: cleanTerm,
+                priceYear: cleanYear,
                 rating: 5.0,
                 totalSubscribers: 0,
                 bioAr: `المحتوى المعتمد للأستاذ ${updated.name} على منصة YA7EDU.`
@@ -287,9 +320,14 @@ export async function PUT(request: Request) {
               subjectId: newContent.subjectId,
               subjectName: newContent.subjectName,
               gradeId: newContent.gradeId,
+              term: newContent.term,
               rating: newContent.rating,
               totalSubscribers: newContent.totalSubscribers,
+              priceMonthly: newContent.priceMonthly,
+              priceTerm: newContent.priceTerm,
+              priceYear: newContent.priceYear,
               monthlyPrice: newContent.priceMonthly,
+              bioAr: newContent.bioAr || '',
               chapters: [
                 {
                   id: defaultChapter.id,

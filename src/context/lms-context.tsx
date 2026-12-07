@@ -113,6 +113,9 @@ interface LMSContextType {
     validityType: PlatformValidityType;
     validityDurationLabel: string;
     validityExpiresAt?: string;
+    priceMonthly?: number;
+    priceTerm?: number;
+    priceYear?: number;
   }) => Promise<{ success: boolean; user?: User; error?: string }>;
   updateInstructorSubscription: (
     instructorId: string,
@@ -123,6 +126,9 @@ interface LMSContextType {
       assignedGradeIds?: AcademicGradeId[];
       assignedSubjectIds?: string[];
       status?: UserStatus;
+      priceMonthly?: number;
+      priceTerm?: number;
+      priceYear?: number;
     }
   ) => Promise<{ success: boolean; error?: string }>;
 
@@ -791,6 +797,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     validityType: PlatformValidityType;
     validityDurationLabel: string;
     validityExpiresAt?: string;
+    priceMonthly?: number;
+    priceTerm?: number;
+    priceYear?: number;
   }): Promise<{ success: boolean; user?: User; error?: string }> => {
     try {
       const res = await fetch('/api/admin/instructors', {
@@ -831,6 +840,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       assignedGradeIds?: AcademicGradeId[];
       assignedSubjectIds?: string[];
       status?: UserStatus;
+      priceMonthly?: number;
+      priceTerm?: number;
+      priceYear?: number;
     }
   ): Promise<{ success: boolean; error?: string }> => {
     const prevUsers = users;
@@ -857,6 +869,20 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       }
       if (Array.isArray(result.createdContents) && result.createdContents.length > 0) {
         setInstructorContents(prev => [...result.createdContents, ...prev]);
+      }
+      if (updates.priceMonthly !== undefined || updates.priceTerm !== undefined || updates.priceYear !== undefined) {
+        setInstructorContents(prev =>
+          prev.map(c =>
+            c.instructorId === instructorId
+              ? {
+                  ...c,
+                  priceMonthly: updates.priceMonthly ?? c.priceMonthly,
+                  priceTerm: updates.priceTerm ?? c.priceTerm,
+                  priceYear: updates.priceYear ?? c.priceYear
+                }
+              : c
+          )
+        );
       }
 
       logAudit(

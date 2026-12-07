@@ -38,7 +38,8 @@ export default function AdminInstructorsPage() {
     updateInstructorSubscription,
     impersonateUser,
     academicGrades,
-    allSubjects
+    allSubjects,
+    instructorContents
   } = useLMS();
 
   // تصفية المعلمين فقط
@@ -59,6 +60,9 @@ export default function AdminInstructorsPage() {
   const [newValidityType, setNewValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
   const [newDurationPreset, setNewDurationPreset] = useState<'1_MONTH' | 'FULL_TERM' | 'FULL_YEAR' | 'CUSTOM'>('FULL_YEAR');
   const [newCustomDate, setNewCustomDate] = useState('2027-06-30');
+  const [newPriceMonthly, setNewPriceMonthly] = useState<number>(180);
+  const [newPriceTerm, setNewPriceTerm] = useState<number>(450);
+  const [newPriceYear, setNewPriceYear] = useState<number>(800);
 
   // حالة نافذة تمديد/تعديل اشتراك المعلم
   const [editModalOpen, setEditModalOpen] = useState(false);
@@ -68,6 +72,9 @@ export default function AdminInstructorsPage() {
   const [editCustomDate, setEditCustomDate] = useState('2027-06-30');
   const [editGrades, setEditGrades] = useState<AcademicGradeId[]>([]);
   const [editSubjects, setEditSubjects] = useState<string[]>([]);
+  const [editPriceMonthly, setEditPriceMonthly] = useState<number>(180);
+  const [editPriceTerm, setEditPriceTerm] = useState<number>(450);
+  const [editPriceYear, setEditPriceYear] = useState<number>(800);
 
   const [mountedTime, setMountedTime] = useState<number | null>(null);
 
@@ -144,7 +151,10 @@ export default function AdminInstructorsPage() {
       assignedSubjectIds: selectedSubjects,
       validityType: newValidityType,
       validityDurationLabel: validityLabel,
-      validityExpiresAt: expiresAt
+      validityExpiresAt: expiresAt,
+      priceMonthly: newPriceMonthly,
+      priceTerm: newPriceTerm,
+      priceYear: newPriceYear
     });
 
     if (!res.success) {
@@ -153,13 +163,16 @@ export default function AdminInstructorsPage() {
     }
 
     setCreateModalOpen(false);
-    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" وحفظه في قاعدة البيانات بنجاح!`);
+    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" بسعر اشتراك ${newPriceMonthly} ج.م/شهر وحفظه في قاعدة البيانات بنجاح!`);
     confetti({ particleCount: 90, spread: 60, origin: { y: 0.6 } });
 
     // إعادة تعيين الحقول
     setNewName('');
     setNewEmail('');
     setNewPhone('');
+    setNewPriceMonthly(180);
+    setNewPriceTerm(450);
+    setNewPriceYear(800);
   };
 
   // فتح نافذة تعديل وتمديد الصلاحية
@@ -168,6 +181,10 @@ export default function AdminInstructorsPage() {
     setEditValidityType(inst.validityType || 'TIME_LIMITED');
     setEditGrades(inst.assignedGradeIds || ['grade_sec_3']);
     setEditSubjects(inst.assignedSubjectIds || ['subj_g3_phys']);
+    const existingContent = instructorContents.find(c => c.instructorId === inst.id);
+    setEditPriceMonthly(existingContent?.priceMonthly ?? 180);
+    setEditPriceTerm(existingContent?.priceTerm ?? 450);
+    setEditPriceYear(existingContent?.priceYear ?? 800);
     setEditCustomDate(
       inst.validityExpiresAt ? new Date(inst.validityExpiresAt).toISOString().split('T')[0] : '2027-06-30'
     );
@@ -206,7 +223,10 @@ export default function AdminInstructorsPage() {
       validityExpiresAt: expiresAt,
       assignedGradeIds: editGrades,
       assignedSubjectIds: editSubjects,
-      status: 'ACTIVE' // إعادة التنشيط في حال كان منتهي الصلاحية
+      status: 'ACTIVE', // إعادة التنشيط في حال كان منتهي الصلاحية
+      priceMonthly: editPriceMonthly,
+      priceTerm: editPriceTerm,
+      priceYear: editPriceYear
     });
 
     if (!res.success) {
@@ -348,6 +368,7 @@ export default function AdminInstructorsPage() {
               <tr>
                 <th className="py-3.5 px-4">المعلم</th>
                 <th className="py-3.5 px-4">المواد المسندة</th>
+                <th className="py-3.5 px-4">أسعار الاشتراك</th>
                 <th className="py-3.5 px-4">الصفوف الدراسية</th>
                 <th className="py-3.5 px-4">نوع الصلاحية</th>
                 <th className="py-3.5 px-4">حالة الحساب وتاريخ الانتهاء</th>
@@ -360,6 +381,7 @@ export default function AdminInstructorsPage() {
                 const isExpired = isInstructorExpired(inst);
                 const remaining = getRemainingDays(inst);
                 const isSuspended = inst.status === 'SUSPENDED';
+                const instContent = instructorContents.find(c => c.instructorId === inst.id);
 
                 return (
                   <tr key={inst.id} className="hover:bg-slate-50 transition">
@@ -409,6 +431,17 @@ export default function AdminInstructorsPage() {
                         ) : (
                           <span className="text-gray-500">الفيزياء</span>
                         )}
+                      </div>
+                    </td>
+
+                    <td suppressHydrationWarning className="py-3.5 px-4">
+                      <div className="space-y-0.5 font-mono">
+                        <span className="text-xs font-extrabold text-blue-700 block">
+                          {instContent?.priceMonthly ?? 180} ج.م <span className="text-[10px] font-sans font-normal text-slate-500">/ شهر</span>
+                        </span>
+                        <span className="text-[10px] text-slate-500 block">
+                          ترم: {instContent?.priceTerm ?? 450} • سنة: {instContent?.priceYear ?? 800}
+                        </span>
                       </div>
                     </td>
 
@@ -664,6 +697,48 @@ export default function AdminInstructorsPage() {
                 </div>
               </div>
 
+              {/* تحديد أسعار باقات الاشتراك للطالب مع المعلم */}
+              <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+                <label className="text-slate-900 font-bold block">
+                  قيمة وأسعار اشتراك الطلاب مع هذا المعلم (بالجنيه المصري):
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">الاشتراك الشهري (ج.م) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={newPriceMonthly}
+                      onChange={e => setNewPriceMonthly(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">اشتراك الترم (ج.م) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={newPriceTerm}
+                      onChange={e => setNewPriceTerm(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">اشتراك العام كاملاً (ج.م) *</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={newPriceYear}
+                      onChange={e => setNewPriceYear(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* نوع وصلاحية اشتراك المعلم في المنصة */}
               <div className="p-4 rounded-2xl bg-white/80 border border-slate-200 space-y-3">
                 <label className="text-slate-900 font-bold block">
@@ -748,13 +823,13 @@ export default function AdminInstructorsPage() {
                 <button
                   type="button"
                   onClick={() => setCreateModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-gray-800 text-slate-700 font-bold hover:bg-gray-700"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-slate-900 font-bold shadow-lg shadow-cyan-600/30"
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-bold shadow-lg shadow-blue-600/30 cursor-pointer"
                 >
                   إنشاء حساب المعلم واعتماده
                 </button>
@@ -867,6 +942,48 @@ export default function AdminInstructorsPage() {
                 )}
               </div>
 
+              {/* تعديل أسعار اشتراك الطلاب مع المعلم */}
+              <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+                <label className="text-slate-900 font-bold block">
+                  تعديل قيمة وأسعار اشتراك الطلاب مع المعلم (ج.م):
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">شهري (ج.م)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={editPriceMonthly}
+                      onChange={e => setEditPriceMonthly(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">ترم (ج.م)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={editPriceTerm}
+                      onChange={e => setEditPriceTerm(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-semibold text-slate-700 block mb-1">سنة كاملة (ج.م)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={editPriceYear}
+                      onChange={e => setEditPriceYear(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-mono font-bold focus:outline-none focus:border-blue-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
               {/* تعديل الصفوف */}
               <div>
                 <label className="text-slate-700 font-semibold block mb-1.5">الصفوف الدراسية المصرحة:</label>
@@ -921,13 +1038,13 @@ export default function AdminInstructorsPage() {
                 <button
                   type="button"
                   onClick={() => setEditModalOpen(false)}
-                  className="px-4 py-2 rounded-xl bg-gray-800 text-slate-700 font-bold hover:bg-gray-700"
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold hover:bg-slate-200 cursor-pointer"
                 >
                   إلغاء
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-slate-900 font-bold shadow-lg shadow-indigo-600/30"
+                  className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-lg shadow-blue-600/30 cursor-pointer"
                 >
                   حفظ وتطبيق التمديد
                 </button>

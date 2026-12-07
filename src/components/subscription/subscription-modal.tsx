@@ -42,7 +42,7 @@ export function SubscriptionModal({
   subjectName,
   onSuccess
 }: SubscriptionModalProps) {
-  const { currentUser, redeemVoucher, vouchers, activeGradeDetails } = useLMS();
+  const { currentUser, redeemVoucher, vouchers, activeGradeDetails, instructorContents } = useLMS();
 
   const [activeTab, setActiveTab] = useState<'voucher' | 'direct_pay'>('direct_pay');
   const [voucherInput, setVoucherInput] = useState('');
@@ -64,11 +64,19 @@ export function SubscriptionModal({
   const adminPhoneNumber = '01090138676';
   const adminWaInternational = '201090138676';
 
+  const matchedContent =
+    instructorContents.find(c => c.instructorId === instructorId && c.subjectId === subjectId) ||
+    instructorContents.find(c => c.instructorId === instructorId);
+
+  const monthlyAmount = matchedContent?.priceMonthly ?? 180;
+  const termAmount = matchedContent?.priceTerm ?? 450;
+  const yearAmount = matchedContent?.priceYear ?? 800;
+
   const priceMap: Record<VoucherDuration, { amount: number; label: string; periodLabel: string }> = {
-    '1_MONTH': { amount: 180, label: 'اشتراك شهر واحد', periodLabel: '30 يوماً كاملة' },
-    '3_MONTHS': { amount: 450, label: 'اشتراك 3 أشهر', periodLabel: '90 يوماً كاملة' },
-    'FULL_TERM': { amount: 450, label: 'اشتراك الفصل الدراسي كاملاً', periodLabel: 'الفصل الدراسي كاملاً' },
-    'FULL_YEAR': { amount: 800, label: 'اشتراك العام كاملاً (VIP)', periodLabel: 'العام كاملاً مع مذكرات YA7EDU' }
+    '1_MONTH': { amount: monthlyAmount, label: 'اشتراك شهر واحد', periodLabel: '30 يوماً كاملة' },
+    '3_MONTHS': { amount: termAmount, label: 'اشتراك 3 أشهر', periodLabel: '90 يوماً كاملة' },
+    'FULL_TERM': { amount: termAmount, label: 'اشتراك الفصل الدراسي كاملاً', periodLabel: 'الفصل الدراسي كاملاً' },
+    'FULL_YEAR': { amount: yearAmount, label: 'اشتراك العام كاملاً (VIP)', periodLabel: 'العام كاملاً مع مذكرات YA7EDU' }
   };
 
   const currentPrice = priceMap[selectedDuration] || priceMap['FULL_TERM'];

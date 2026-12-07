@@ -18,21 +18,26 @@ export async function POST(request: Request) {
       );
     }
 
-    const [student, instructor, subject] = await Promise.all([
+    const [student, instructor, subject, instContent] = await Promise.all([
       prisma.user.findUnique({ where: { id: studentId } }),
       prisma.user.findUnique({ where: { id: instructorId } }),
-      prisma.subject.findUnique({ where: { id: subjectId } })
+      prisma.subject.findUnique({ where: { id: subjectId } }),
+      prisma.instructorContent.findFirst({ where: { instructorId, subjectId } })
     ]);
 
     if (!student || !instructor || !subject) {
       return NextResponse.json({ success: false, error: 'تعذر العثور على أطراف الاشتراك' }, { status: 404 });
     }
 
+    const monthly = instContent?.priceMonthly ?? 180;
+    const term = instContent?.priceTerm ?? 450;
+    const year = instContent?.priceYear ?? 800;
+
     const durationDaysMap: Record<string, { days: number; label: string; price: string }> = {
-      '1_MONTH': { days: 30, label: 'شهر واحد', price: '180 ج.م' },
-      '3_MONTHS': { days: 90, label: '3 أشهر', price: '450 ج.م' },
-      'FULL_TERM': { days: 120, label: 'الترم كاملاً', price: '450 ج.م' },
-      'FULL_YEAR': { days: 300, label: 'العام كاملاً', price: '800 ج.م' }
+      '1_MONTH': { days: 30, label: 'شهر واحد', price: `${monthly} ج.م` },
+      '3_MONTHS': { days: 90, label: '3 أشهر', price: `${term} ج.م` },
+      'FULL_TERM': { days: 120, label: 'الترم كاملاً', price: `${term} ج.م` },
+      'FULL_YEAR': { days: 300, label: 'العام كاملاً', price: `${year} ج.م` }
     };
 
     const config = durationDaysMap[duration] || durationDaysMap['1_MONTH'];
