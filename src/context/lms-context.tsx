@@ -873,9 +873,13 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
 
   // 4-Tab Content state management
   const getInstructorContent = (instructorId: string, subjectId: string) => {
-    return instructorContents.find(
-      c => c.instructorId === instructorId && (c.subjectId === subjectId || subjectId === '')
-    ) || instructorContents[0];
+    return (
+      instructorContents.find(
+        c => c.instructorId === instructorId && (c.subjectId === subjectId || subjectId === '')
+      ) ||
+      instructorContents.find(c => c.instructorId === instructorId) ||
+      instructorContents[0]
+    );
   };
 
   const toggleLessonProgress = (contentId: string, lessonId: string) => {

@@ -240,7 +240,17 @@ function PlayerContent() {
             </div>
           )}
 
-          {canPlayActiveLesson ? (
+          {allLessons.length === 0 && !activeRevisionVideo ? (
+            <div className="text-center p-8 text-slate-300 space-y-2 max-w-md">
+              <div className="w-14 h-14 rounded-2xl bg-white/10 flex items-center justify-center mx-auto text-blue-300">
+                <BookOpen className="w-7 h-7" />
+              </div>
+              <h3 className="text-base font-bold text-white">لم يتم رفع محاضرات فيديو بعد</h3>
+              <p className="text-xs text-slate-400">
+                لم يقم الأستاذ {content.instructorName} بإضافة محاضرات فيديو في هذا الباب حتى الآن. يمكنك تصفح المذكرات والامتحانات بالأسفل.
+              </p>
+            </div>
+          ) : canPlayActiveLesson ? (
             (activeRevisionVideo?.videoUrl || activeLesson?.videoUrl) ? (
               <SecureLmsPlayer
                 videoUrl={activeRevisionVideo?.videoUrl || activeLesson?.videoUrl || ''}
@@ -280,7 +290,7 @@ function PlayerContent() {
           )}
 
           {/* Video Control Bar when playable */}
-          {canPlayActiveLesson && (
+          {canPlayActiveLesson && (activeLesson || activeRevisionVideo) && (
             <div className="absolute bottom-0 inset-x-0 bg-slate-900/90 border-t border-slate-800 px-4 py-2 flex items-center justify-between text-xs text-slate-300">
               <div className="flex items-center gap-3">
                 <span className="text-slate-400 font-medium">سرعة التشغيل:</span>
