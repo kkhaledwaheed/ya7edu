@@ -108,6 +108,7 @@ interface LMSContextType {
     email: string;
     phone?: string;
     password?: string;
+    avatar?: string;
     assignedGradeIds: AcademicGradeId[];
     assignedSubjectIds: string[];
     validityType: PlatformValidityType;
@@ -120,6 +121,7 @@ interface LMSContextType {
   updateInstructorSubscription: (
     instructorId: string,
     updates: {
+      avatar?: string;
       validityType?: PlatformValidityType;
       validityDurationLabel?: string;
       validityExpiresAt?: string;
@@ -792,6 +794,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     email: string;
     phone?: string;
     password?: string;
+    avatar?: string;
     assignedGradeIds: AcademicGradeId[];
     assignedSubjectIds: string[];
     validityType: PlatformValidityType;
@@ -834,6 +837,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const updateInstructorSubscription = async (
     instructorId: string,
     updates: {
+      avatar?: string;
       validityType?: PlatformValidityType;
       validityDurationLabel?: string;
       validityExpiresAt?: string;
@@ -870,12 +874,18 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       if (Array.isArray(result.createdContents) && result.createdContents.length > 0) {
         setInstructorContents(prev => [...result.createdContents, ...prev]);
       }
-      if (updates.priceMonthly !== undefined || updates.priceTerm !== undefined || updates.priceYear !== undefined) {
+      if (
+        updates.avatar !== undefined ||
+        updates.priceMonthly !== undefined ||
+        updates.priceTerm !== undefined ||
+        updates.priceYear !== undefined
+      ) {
         setInstructorContents(prev =>
           prev.map(c =>
             c.instructorId === instructorId
               ? {
                   ...c,
+                  instructorAvatar: updates.avatar ?? c.instructorAvatar,
                   priceMonthly: updates.priceMonthly ?? c.priceMonthly,
                   priceTerm: updates.priceTerm ?? c.priceTerm,
                   priceYear: updates.priceYear ?? c.priceYear

@@ -26,7 +26,10 @@ import {
   Layers,
   BookOpen,
   ArrowRight,
-  MessageCircle
+  MessageCircle,
+  Camera,
+  UploadCloud,
+  Loader2
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -55,6 +58,9 @@ export default function AdminInstructorsPage() {
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('Password@123');
   const [newPhone, setNewPhone] = useState('');
+  const [newAvatar, setNewAvatar] = useState('');
+  const [isUploadingNewAvatar, setIsUploadingNewAvatar] = useState(false);
+  const [newAvatarError, setNewAvatarError] = useState<string | null>(null);
   const [selectedGrades, setSelectedGrades] = useState<AcademicGradeId[]>(['grade_sec_3']);
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>(['subj_g3_phys']);
   const [newValidityType, setNewValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
@@ -67,6 +73,8 @@ export default function AdminInstructorsPage() {
   // حالة نافذة تمديد/تعديل اشتراك المعلم
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [selectedInstructorForEdit, setSelectedInstructorForEdit] = useState<User | null>(null);
+  const [editAvatar, setEditAvatar] = useState('');
+  const [isUploadingEditAvatar, setIsUploadingEditAvatar] = useState(false);
   const [editValidityType, setEditValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
   const [editDurationPreset, setEditDurationPreset] = useState<'1_MONTH' | 'FULL_TERM' | 'FULL_YEAR' | 'LIFETIME' | 'CUSTOM'>('FULL_TERM');
   const [editCustomDate, setEditCustomDate] = useState('2027-06-30');
@@ -113,9 +121,92 @@ export default function AdminInstructorsPage() {
     return true;
   });
 
+  // ضغط ورفع صورة المدرس إلى الخادم
+  const compressAndUploadTeacherPhoto = async (
+    file: File,
+    setBusy: (busy: boolean) => void,
+    onSuccess: (url: string) => void,
+    onError: (msg: string) => void
+  ) => {
+    if (!file.type.startsWith('image/')) {
+      onError('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP).');
+      return;
+    }
+
+    setBusy(true);
+    onError('');
+
+    try {
+      const processedFile: File = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result !== 'string') {
+            resolve(file);
+            return;
+          }
+          const img = new window.Image();
+          img.onload = () => {
+            const maxDim = 420;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              resolve(file);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob(
+              (blob) => {
+                if (blob) {
+                  resolve(new File([blob], `teacher_${Date.now()}.jpg`, { type: 'image/jpeg' }));
+                } else {
+                  resolve(file);
+                }
+              },
+              'image/jpeg',
+              0.86
+            );
+          };
+          img.onerror = () => resolve(file);
+          img.src = reader.result;
+        };
+        reader.onerror = () => resolve(file);
+        reader.readAsDataURL(file);
+      });
+
+      const formData = new FormData();
+      formData.append('file', processedFile);
+      formData.append('folder', 'avatars');
+
+      const res = await fetch('/api/files/upload', {
+        method: 'POST',
+        body: formData
+      });
+      const result = await res.json();
+
+      if (res.ok && result.success && result.url) {
+        onSuccess(result.url);
+      } else {
+        onError(result?.error || 'تعذر رفع صورة المدرس');
+      }
+    } catch (err: any) {
+      onError(err?.message || 'حدث خطأ أثناء رفع صورة المدرس');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // إضافة معلم جديد
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!newAvatar.trim()) {
+      setNewAvatarError('يرجى رفع صورة شخصية للمدرس أولاً قبل إنشاء الحساب.');
+      return;
+    }
     if (!newName.trim() || !newEmail.trim()) {
       alert('يرجى ملء اسم المعلم والبريد الإلكتروني.');
       return;
@@ -147,6 +238,7 @@ export default function AdminInstructorsPage() {
       email: newEmail,
       phone: newPhone,
       password: newPassword,
+      avatar: newAvatar,
       assignedGradeIds: selectedGrades,
       assignedSubjectIds: selectedSubjects,
       validityType: newValidityType,
@@ -170,6 +262,8 @@ export default function AdminInstructorsPage() {
     setNewName('');
     setNewEmail('');
     setNewPhone('');
+    setNewAvatar('');
+    setNewAvatarError(null);
     setNewPriceMonthly(180);
     setNewPriceTerm(450);
     setNewPriceYear(800);
@@ -178,6 +272,7 @@ export default function AdminInstructorsPage() {
   // فتح نافذة تعديل وتمديد الصلاحية
   const handleOpenEdit = (inst: User) => {
     setSelectedInstructorForEdit(inst);
+    setEditAvatar(inst.avatar || '');
     setEditValidityType(inst.validityType || 'TIME_LIMITED');
     setEditGrades(inst.assignedGradeIds || ['grade_sec_3']);
     setEditSubjects(inst.assignedSubjectIds || ['subj_g3_phys']);
@@ -218,6 +313,10 @@ export default function AdminInstructorsPage() {
     }
 
     const res = await updateInstructorSubscription(selectedInstructorForEdit.id, {
+      avatar:
+        editAvatar && editAvatar !== selectedInstructorForEdit.avatar
+          ? editAvatar
+          : undefined,
       validityType: editValidityType,
       validityDurationLabel: validityLabel,
       validityExpiresAt: expiresAt,
@@ -581,6 +680,88 @@ export default function AdminInstructorsPage() {
             </div>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
+              {/* رفع صورة المدرس الشخصية (مطلوب) */}
+              <div
+                className={`p-4 rounded-2xl border transition ${
+                  newAvatarError
+                    ? 'bg-rose-50/70 border-rose-300'
+                    : newAvatar
+                    ? 'bg-emerald-50/60 border-emerald-200'
+                    : 'bg-blue-50/60 border-blue-200 border-dashed'
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    {newAvatar ? (
+                      <img
+                        src={newAvatar}
+                        alt="معاينة صورة المدرس"
+                        className="w-16 h-16 rounded-2xl object-cover ring-2 ring-blue-500 shadow-sm shrink-0 bg-white"
+                      />
+                    ) : (
+                      <div className="w-16 h-16 rounded-2xl bg-white border border-blue-200 text-blue-600 flex items-center justify-center shrink-0">
+                        {isUploadingNewAvatar ? (
+                          <Loader2 className="w-6 h-6 animate-spin" />
+                        ) : (
+                          <Camera className="w-6 h-6" />
+                        )}
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label className="text-slate-900 font-bold block text-xs">
+                        صورة المدرس الشخصية *
+                      </label>
+                      <p className="text-[11px] text-slate-600">
+                        {newAvatar
+                          ? 'تم رفع الصورة بنجاح وستظهر للطلاب في صفحة المدرس والمقررات.'
+                          : 'مطلوب رفع صورة واضحة للمدرس (JPG, PNG, WebP) قبل إنشاء الحساب.'}
+                      </p>
+                      {newAvatarError && (
+                        <p className="text-[11px] font-bold text-rose-600">
+                          {newAvatarError}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <label className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition cursor-pointer shrink-0">
+                    {isUploadingNewAvatar ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>جاري الرفع...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="w-4 h-4" />
+                        <span>{newAvatar ? 'تغيير الصورة' : 'رفع صورة المدرس'}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={isUploadingNewAvatar}
+                      className="hidden"
+                      onChange={e => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          compressAndUploadTeacherPhoto(
+                            f,
+                            setIsUploadingNewAvatar,
+                            url => {
+                              setNewAvatar(url);
+                              setNewAvatarError(null);
+                            },
+                            msg => setNewAvatarError(msg || null)
+                          );
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-slate-700 font-semibold block mb-1">اسم المعلم بالكامل *</label>
@@ -850,18 +1031,49 @@ export default function AdminInstructorsPage() {
               <X className="w-5 h-5" />
             </button>
 
-            <div className="flex items-center gap-3 mb-5 pl-8">
-              <img
-                src={selectedInstructorForEdit.avatar}
-                alt={selectedInstructorForEdit.name}
-                className="w-12 h-12 rounded-2xl object-cover ring-2 ring-indigo-500/40 shrink-0"
-              />
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">
-                  تجديد صلاحية وتعديل اشتراك: {selectedInstructorForEdit.name}
-                </h2>
-                <p className="text-xs text-slate-500 font-mono">{selectedInstructorForEdit.email}</p>
+            <div className="flex items-center justify-between gap-3 mb-5 pl-8">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={editAvatar || selectedInstructorForEdit.avatar}
+                  alt={selectedInstructorForEdit.name}
+                  className="w-14 h-14 rounded-2xl object-cover ring-2 ring-indigo-500/40 shrink-0 bg-slate-100"
+                />
+                <div className="min-w-0">
+                  <h2 className="text-base font-extrabold text-slate-900 truncate">
+                    تجديد صلاحية وتعديل اشتراك: {selectedInstructorForEdit.name}
+                  </h2>
+                  <p className="text-xs text-slate-500 font-mono truncate">{selectedInstructorForEdit.email}</p>
+                </div>
               </div>
+
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold text-[11px] cursor-pointer shrink-0 transition">
+                {isUploadingEditAvatar ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
+                <span>{isUploadingEditAvatar ? 'جاري الرفع...' : 'تغيير الصورة'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  disabled={isUploadingEditAvatar}
+                  className="hidden"
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      compressAndUploadTeacherPhoto(
+                        f,
+                        setIsUploadingEditAvatar,
+                        url => setEditAvatar(url),
+                        msg => {
+                          if (msg) alert(msg);
+                        }
+                      );
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
             </div>
 
             <form onSubmit={handleEditSubmit} className="space-y-4 text-xs">

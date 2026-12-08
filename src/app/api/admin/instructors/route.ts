@@ -12,6 +12,7 @@ export async function POST(request: Request) {
       email,
       phone = '01000000000',
       password = 'Password@123',
+      avatar: rawAvatar,
       assignedGradeIds = ['grade_sec_3'],
       assignedSubjectIds = ['subj_g3_phys'],
       validityType = 'LIFETIME',
@@ -46,13 +47,18 @@ export async function POST(request: Request) {
     }
 
     const newId = `inst_${Date.now()}`;
+    const cleanAvatar =
+      typeof rawAvatar === 'string' && rawAvatar.trim().length > 0
+        ? rawAvatar.trim()
+        : null;
     const avatarList = [
       'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
       'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
       'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
       'https://images.unsplash.com/photo-1537368910025-700350fe46c7?w=150&auto=format&fit=crop&q=80'
     ];
-    const avatar = avatarList[Math.floor(Math.random() * avatarList.length)];
+    const avatar =
+      cleanAvatar || avatarList[Math.floor(Math.random() * avatarList.length)];
     const passwordHash = await bcrypt.hash(password || 'Password@123', 10);
 
     // Ensure valid gradeId FK if present
@@ -200,6 +206,7 @@ export async function PUT(request: Request) {
     const data = await request.json();
     const {
       instructorId,
+      avatar: rawAvatar,
       validityType,
       validityDurationLabel,
       validityExpiresAt,
@@ -219,6 +226,11 @@ export async function PUT(request: Request) {
     }
 
     const updateData: any = {};
+    const cleanAvatar =
+      typeof rawAvatar === 'string' && rawAvatar.trim().length > 0
+        ? rawAvatar.trim()
+        : undefined;
+    if (cleanAvatar) updateData.avatar = cleanAvatar;
     if (status) updateData.status = status;
     if (validityType) {
       updateData.validityType = validityType;
@@ -251,16 +263,17 @@ export async function PUT(request: Request) {
       data: updateData
     });
 
-    // Update existing InstructorContent prices if provided
+    // Update existing InstructorContent prices / avatar if provided
     const hasPriceUpdate =
       priceMonthly !== undefined || priceTerm !== undefined || priceYear !== undefined;
-    if (hasPriceUpdate) {
+    if (hasPriceUpdate || cleanAvatar) {
       await prisma.instructorContent.updateMany({
         where: { instructorId },
         data: {
-          priceMonthly: priceMonthly !== undefined ? Number(priceMonthly) : undefined,
-          priceTerm: priceTerm !== undefined ? Number(priceTerm) : undefined,
-          priceYear: priceYear !== undefined ? Number(priceYear) : undefined
+          ...(cleanAvatar ? { instructorAvatar: cleanAvatar } : {}),
+          ...(priceMonthly !== undefined ? { priceMonthly: Number(priceMonthly) } : {}),
+          ...(priceTerm !== undefined ? { priceTerm: Number(priceTerm) } : {}),
+          ...(priceYear !== undefined ? { priceYear: Number(priceYear) } : {})
         }
       });
     }
