@@ -52,6 +52,24 @@ export async function POST(request: Request) {
       );
     }
 
+    // Check subscription expiry (for time-limited accounts, e.g. instructors)
+    if (
+      user.validityType === 'TIME_LIMITED' &&
+      user.validityExpiresAt &&
+      new Date(user.validityExpiresAt).getTime() < Date.now()
+    ) {
+      const expDateStr = new Date(user.validityExpiresAt).toLocaleDateString('ar-EG');
+      return NextResponse.json(
+        {
+          success: false,
+          expired: true,
+          validityExpiresAt: user.validityExpiresAt.toISOString(),
+          error: `انتهت مدة اشتراكك في منصة YA7EDU بتاريخ ${expDateStr}. يرجى التواصل مع الإدارة لتجديد الاشتراك.`
+        },
+        { status: 403 }
+      );
+    }
+
     // 2. Verify password with bcrypt
     let isPasswordValid = false;
     if (user.passwordHash) {
@@ -86,6 +104,7 @@ export async function POST(request: Request) {
       validityType: user.validityType,
       validityDurationLabel: user.validityDurationLabel || undefined,
       validityExpiresAt: user.validityExpiresAt ? user.validityExpiresAt.toISOString() : undefined,
+      mimiUsername: user.mimiUsername || undefined,
       joinedAt: user.joinedAt.toISOString()
     };
 

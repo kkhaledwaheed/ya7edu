@@ -4,6 +4,55 @@ import bcrypt from 'bcryptjs';
 
 export const dynamic = 'force-dynamic';
 
+const MAMI_API_URL =
+  process.env.MAMI_API_URL || 'http://107.173.52.132/social/social1/mimi/api.php';
+
+async function callMamiApi(payload?: Record<string, any>) {
+  const res = await fetch(
+    MAMI_API_URL,
+    payload
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          cache: 'no-store'
+        }
+      : { method: 'GET', cache: 'no-store' }
+  );
+  const raw = await res.text();
+  let json: any = {};
+  try {
+    json = JSON.parse(raw);
+  } catch {
+    json = { error: raw };
+  }
+  return { ok: res.ok, status: res.status, data: json };
+}
+
+export async function GET() {
+  try {
+    const { ok, status, data } = await callMamiApi();
+    if (!ok) {
+      return NextResponse.json(
+        { success: false, error: data?.error || 'تعذر الاتصال بنظام MAMI', mamiUsers: [] },
+        { status: status || 502 }
+      );
+    }
+    const allUsers = Array.isArray(data?.users) ? data.users : [];
+    const mamiTeachers = allUsers.filter((u: any) => u.role === 'admin');
+    return NextResponse.json({
+      success: true,
+      mamiUsers: mamiTeachers,
+      mamiAllUsers: allUsers
+    });
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error?.message || 'تعذر الاتصال بنظام MAMI', mamiUsers: [] },
+      { status: 500 }
+    );
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const data = await request.json();
@@ -20,37 +69,128 @@ export async function POST(request: Request) {
       validityExpiresAt = null,
       priceMonthly = 180,
       priceTerm = 450,
-      priceYear = 800
+      priceYear = 800,
+      targetMode = 'YA7EDU_ONLY',
+      mimiSameCredentials = true,
+      mimiUsername: rawMimiUsername,
+      mimiPassword: rawMimiPassword,
+      mimiValidityType,
+      mimiValidityDurationLabel,
+      mimiValidityExpiresAt
     } = data;
 
     const cleanMonthly = Number(priceMonthly) > 0 ? Number(priceMonthly) : 180;
     const cleanTerm = Number(priceTerm) > 0 ? Number(priceTerm) : 450;
     const cleanYear = Number(priceYear) > 0 ? Number(priceYear) : 800;
 
-    if (!name || !email) {
+    const includeYa7edu = targetMode === 'BOTH' || targetMode === 'YA7EDU_ONLY';
+    const includeMami = targetMode === 'BOTH' || targetMode === 'MAMI_ONLY';
+
+    if (!name || !String(name).trim()) {
       return NextResponse.json(
-        { success: false, error: 'الاسم والبريد الإلكتروني مطلوبان' },
+        { success: false, error: 'اسم المعلم مطلوب' },
         { status: 400 }
       );
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const existing = await prisma.user.findUnique({
-      where: { email: cleanEmail }
-    });
-
-    if (existing) {
+    if (includeYa7edu && (!email || !String(email).trim())) {
       return NextResponse.json(
-        { success: false, error: 'البريد الإلكتروني مسجل بالفعل لمستخدم آخر' },
+        { success: false, error: 'البريد الإلكتروني مطلوب لحساب YA7EDU' },
         { status: 400 }
       );
     }
 
-    const newId = `inst_${Date.now()}`;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (includeYa7edu) {
+      const existing = await prisma.user.findUnique({
+        where: { email: cleanEmail }
+      });
+
+      if (existing) {
+        return NextResponse.json(
+          { success: false, error: 'البريد الإلكتروني مسجل بالفعل لمستخدم آخر في YA7EDU' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const resolvedMimiUsername = includeMami
+      ? (mimiSameCredentials && includeYa7edu
+          ? cleanEmail
+          : String(rawMimiUsername || '').trim())
+      : '';
+    const resolvedMimiPassword = includeMami
+      ? (mimiSameCredentials && includeYa7edu
+          ? String(password || 'Password@123').trim()
+          : String(rawMimiPassword || '').trim())
+      : '';
+
+    if (includeMami) {
+      if (!resolvedMimiUsername || !resolvedMimiPassword) {
+        return NextResponse.json(
+          { success: false, error: 'اسم المستخدم وكلمة المرور لنظام MAMI مطلوبان' },
+          { status: 400 }
+        );
+      }
+      if (resolvedMimiUsername.length > 50) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'اسم المستخدم في نظام MAMI يجب ألا يتجاوز 50 حرفاً (استخدم بيانات منفصلة لـ MAMI إذا كان البريد طويلاً)'
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const cleanAvatar =
       typeof rawAvatar === 'string' && rawAvatar.trim().length > 0
         ? rawAvatar.trim()
         : null;
+
+    let createdMamiUser: any = null;
+    if (includeMami) {
+      const effectiveMimiValidityType = mimiValidityType || validityType;
+      const effectiveMimiValidityLabel =
+        mimiValidityDurationLabel !== undefined ? mimiValidityDurationLabel : validityDurationLabel;
+      const effectiveMimiExpiresAt =
+        mimiValidityExpiresAt !== undefined ? mimiValidityExpiresAt : validityExpiresAt;
+
+      const mamiRes = await callMamiApi({
+        action: 'createUser',
+        username: resolvedMimiUsername,
+        password: resolvedMimiPassword,
+        name: String(name).trim(),
+        role: 'admin',
+        profileImage: cleanAvatar,
+        validityType: effectiveMimiValidityType,
+        validityDurationLabel: effectiveMimiValidityLabel,
+        validityExpiresAt: effectiveMimiValidityType === 'TIME_LIMITED' ? effectiveMimiExpiresAt : null
+      });
+
+      if (!mamiRes.ok || !mamiRes.data?.success) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: mamiRes.data?.error || 'فشل إنشاء حساب المدرس في نظام MAMI'
+          },
+          { status: mamiRes.status >= 400 ? mamiRes.status : 400 }
+        );
+      }
+      createdMamiUser = mamiRes.data.user;
+    }
+
+    if (!includeYa7edu) {
+      return NextResponse.json({
+        success: true,
+        targetMode,
+        mamiUser: createdMamiUser
+      });
+    }
+
+    const newId = `inst_${Date.now()}`;
     const avatarList = [
       'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
       'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
@@ -92,6 +232,7 @@ export async function POST(request: Request) {
         validityExpiresAt: validityExpiresAt ? new Date(validityExpiresAt) : null,
         assignedGradeIdsJson: JSON.stringify(assignedGradeIds),
         assignedSubjectIdsJson: JSON.stringify(assignedSubjectIds),
+        mimiUsername: includeMami ? resolvedMimiUsername : null,
         passwordHash
       }
     });
@@ -187,10 +328,12 @@ export async function POST(request: Request) {
         validityType: newUser.validityType,
         validityDurationLabel: newUser.validityDurationLabel || undefined,
         validityExpiresAt: newUser.validityExpiresAt ? newUser.validityExpiresAt.toISOString() : undefined,
+        mimiUsername: newUser.mimiUsername || undefined,
         joinedAt: newUser.joinedAt.toISOString()
       },
       content: createdContents[0] || null,
-      contents: createdContents
+      contents: createdContents,
+      mamiUser: createdMamiUser
     });
   } catch (error: any) {
     console.error('Error creating instructor in DB:', error);
@@ -205,6 +348,7 @@ export async function PUT(request: Request) {
   try {
     const data = await request.json();
     const {
+      targetSystem,
       instructorId,
       avatar: rawAvatar,
       validityType,
@@ -215,8 +359,49 @@ export async function PUT(request: Request) {
       status,
       priceMonthly,
       priceTerm,
-      priceYear
+      priceYear,
+      syncToMami,
+      addToMami,
+      mimiUsername: rawMimiUsername,
+      mimiPassword: rawMimiPassword,
+      mimiStatus,
+      mimiValidityType,
+      mimiValidityDurationLabel,
+      mimiValidityExpiresAt
     } = data;
+
+    // Standalone MAMI user update (for teachers added to MAMI only)
+    if (targetSystem === 'MAMI_ONLY') {
+      const targetMimiUser = String(rawMimiUsername || '').trim();
+      if (!targetMimiUser) {
+        return NextResponse.json(
+          { success: false, error: 'اسم المستخدم في نظام MAMI مطلوب' },
+          { status: 400 }
+        );
+      }
+      const mamiRes = await callMamiApi({
+        action: 'updateUserSubscription',
+        username: targetMimiUser,
+        ...(mimiStatus || status ? { status: mimiStatus || status } : {}),
+        ...(mimiValidityType || validityType ? { validityType: mimiValidityType || validityType } : {}),
+        ...(mimiValidityDurationLabel !== undefined || validityDurationLabel !== undefined
+          ? { validityDurationLabel: mimiValidityDurationLabel ?? validityDurationLabel }
+          : {}),
+        ...(mimiValidityExpiresAt !== undefined || validityExpiresAt !== undefined
+          ? { validityExpiresAt: mimiValidityExpiresAt ?? validityExpiresAt }
+          : {}),
+        ...(rawMimiPassword && String(rawMimiPassword).trim() !== ''
+          ? { password: String(rawMimiPassword).trim() }
+          : {})
+      });
+      if (!mamiRes.ok || !mamiRes.data?.success) {
+        return NextResponse.json(
+          { success: false, error: mamiRes.data?.error || 'فشل تحديث بيانات المدرس في نظام MAMI' },
+          { status: mamiRes.status >= 400 ? mamiRes.status : 400 }
+        );
+      }
+      return NextResponse.json({ success: true, mamiUser: mamiRes.data.user });
+    }
 
     if (!instructorId) {
       return NextResponse.json(
@@ -256,6 +441,83 @@ export async function PUT(request: Request) {
     }
     if (Array.isArray(assignedSubjectIds)) {
       updateData.assignedSubjectIdsJson = JSON.stringify(assignedSubjectIds);
+    }
+
+    const existingInstructor = await prisma.user.findUnique({
+      where: { id: instructorId }
+    });
+
+    if (!existingInstructor) {
+      return NextResponse.json(
+        { success: false, error: 'المعلم غير موجود في قاعدة البيانات' },
+        { status: 404 }
+      );
+    }
+
+    let updatedMamiUser: any = null;
+    const requestedMimiUsername =
+      typeof rawMimiUsername === 'string' && rawMimiUsername.trim() !== ''
+        ? rawMimiUsername.trim()
+        : existingInstructor.mimiUsername || '';
+
+    if (addToMami && !existingInstructor.mimiUsername) {
+      if (!requestedMimiUsername || !rawMimiPassword || !String(rawMimiPassword).trim()) {
+        return NextResponse.json(
+          { success: false, error: 'أدخل اسم المستخدم وكلمة المرور لربط المدرس بنظام MAMI' },
+          { status: 400 }
+        );
+      }
+      if (requestedMimiUsername.length > 50) {
+        return NextResponse.json(
+          { success: false, error: 'اسم المستخدم في نظام MAMI يجب ألا يتجاوز 50 حرفاً' },
+          { status: 400 }
+        );
+      }
+      const mamiCreate = await callMamiApi({
+        action: 'createUser',
+        username: requestedMimiUsername,
+        password: String(rawMimiPassword).trim(),
+        name: existingInstructor.name,
+        role: 'admin',
+        profileImage: cleanAvatar || existingInstructor.avatar || null,
+        validityType: mimiValidityType || validityType || existingInstructor.validityType,
+        validityDurationLabel:
+          mimiValidityDurationLabel ?? validityDurationLabel ?? existingInstructor.validityDurationLabel,
+        validityExpiresAt:
+          (mimiValidityType || validityType || existingInstructor.validityType) === 'TIME_LIMITED'
+            ? (mimiValidityExpiresAt ??
+                validityExpiresAt ??
+                (existingInstructor.validityExpiresAt ? existingInstructor.validityExpiresAt.toISOString() : null))
+            : null
+      });
+      if (!mamiCreate.ok || !mamiCreate.data?.success) {
+        return NextResponse.json(
+          { success: false, error: mamiCreate.data?.error || 'فشل إضافة المدرس في نظام MAMI' },
+          { status: mamiCreate.status >= 400 ? mamiCreate.status : 400 }
+        );
+      }
+      updatedMamiUser = mamiCreate.data.user;
+      updateData.mimiUsername = requestedMimiUsername;
+    } else if (syncToMami && requestedMimiUsername) {
+      const mamiUpd = await callMamiApi({
+        action: 'updateUserSubscription',
+        username: requestedMimiUsername,
+        ...(mimiStatus || status ? { status: mimiStatus || status } : {}),
+        ...(mimiValidityType || validityType ? { validityType: mimiValidityType || validityType } : {}),
+        ...(mimiValidityDurationLabel !== undefined || validityDurationLabel !== undefined
+          ? { validityDurationLabel: mimiValidityDurationLabel ?? validityDurationLabel }
+          : {}),
+        ...(mimiValidityExpiresAt !== undefined || validityExpiresAt !== undefined
+          ? { validityExpiresAt: mimiValidityExpiresAt ?? validityExpiresAt }
+          : {}),
+        ...(cleanAvatar ? { profileImage: cleanAvatar } : {}),
+        ...(rawMimiPassword && String(rawMimiPassword).trim() !== ''
+          ? { password: String(rawMimiPassword).trim() }
+          : {})
+      });
+      if (mamiUpd.ok && mamiUpd.data?.success) {
+        updatedMamiUser = mamiUpd.data.user;
+      }
     }
 
     const updated = await prisma.user.update({
@@ -386,9 +648,11 @@ export async function PUT(request: Request) {
         validityType: updated.validityType,
         validityDurationLabel: updated.validityDurationLabel || undefined,
         validityExpiresAt: updated.validityExpiresAt ? updated.validityExpiresAt.toISOString() : undefined,
+        mimiUsername: updated.mimiUsername || undefined,
         joinedAt: updated.joinedAt.toISOString()
       },
-      createdContents
+      createdContents,
+      mamiUser: updatedMamiUser
     });
   } catch (error: any) {
     console.error('Error updating instructor in DB:', error);

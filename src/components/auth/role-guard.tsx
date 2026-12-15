@@ -22,6 +22,40 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
 
   if (!mounted || !isHydrated) return <>{children}</>;
 
+  const isSubscriptionExpired =
+    currentUser.role === 'INSTRUCTOR' &&
+    currentUser.validityType === 'TIME_LIMITED' &&
+    Boolean(currentUser.validityExpiresAt) &&
+    new Date(currentUser.validityExpiresAt as string).getTime() < Date.now();
+
+  if (isSubscriptionExpired) {
+    const expDateStr = new Date(currentUser.validityExpiresAt as string).toLocaleDateString('ar-EG');
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center font-sans">
+        <div className="w-16 h-16 rounded-3xl bg-amber-50 text-amber-600 flex items-center justify-center mb-4 ring-1 ring-amber-200">
+          <ShieldAlert className="w-8 h-8" />
+        </div>
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 text-rose-700 text-xs font-semibold mb-2 border border-rose-200">
+          <span>اشتراك منتهي الصلاحية</span>
+        </div>
+        <h2 className="text-2xl font-extrabold text-slate-900">انتهت مدة اشتراكك في المنصة</h2>
+        <p className="text-xs sm:text-sm text-slate-500 max-w-md mt-2">
+          انتهى اشتراك حسابك (<strong className="text-slate-900">{currentUser.name}</strong>) بتاريخ{' '}
+          <strong className="font-mono text-rose-600">{expDateStr}</strong>. يرجى التواصل مع إدارة منصة YA7EDU لتجديد الاشتراك واستعادة الصلاحية.
+        </p>
+        <div className="mt-6 flex flex-col sm:flex-row items-center gap-3">
+          <button
+            onClick={() => router.push('/login')}
+            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-blue-500/20 transition"
+          >
+            <span>العودة لتسجيل الدخول</span>
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const isAuthorized = allowedRoles.includes(currentUser.role);
 
   if (!isAuthorized) {

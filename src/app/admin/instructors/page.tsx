@@ -52,8 +52,48 @@ export default function AdminInstructorsPage() {
   const [filterValidity, setFilterValidity] = useState<string>('ALL');
   const [notification, setNotification] = useState<string | null>(null);
 
+  // بيانات نظام MAMI (نظام الحضور والسناتر)
+  type MamiTeacher = {
+    username: string;
+    name: string;
+    role: string;
+    status?: 'ACTIVE' | 'SUSPENDED';
+    validityType?: 'LIFETIME' | 'TIME_LIMITED';
+    validityDurationLabel?: string | null;
+    validityExpiresAt?: string | null;
+    remainingDays?: number | null;
+    isExpired?: boolean;
+    linkedCenter?: string | null;
+    profileImage?: string | null;
+  };
+  const [mamiUsers, setMamiUsers] = useState<MamiTeacher[]>([]);
+  const [mamiLoading, setMamiLoading] = useState(false);
+
+  const refreshMamiUsers = async () => {
+    try {
+      setMamiLoading(true);
+      const res = await fetch('/api/admin/instructors', { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data.success && Array.isArray(data.mamiUsers)) {
+        setMamiUsers(data.mamiUsers);
+      }
+    } catch {
+      // Ignore transient MAMI fetch errors
+    } finally {
+      setMamiLoading(false);
+    }
+  };
+
   // حالة نافذة إضافة معلم جديد
   const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [targetMode, setTargetMode] = useState<'BOTH' | 'YA7EDU_ONLY' | 'MAMI_ONLY'>('BOTH');
+  const [mimiSameCredentials, setMimiSameCredentials] = useState(true);
+  const [mimiUsername, setMimiUsername] = useState('');
+  const [mimiPassword, setMimiPassword] = useState('Password@123');
+  const [mimiSeparateValidity, setMimiSeparateValidity] = useState(false);
+  const [mimiValidityType, setMimiValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
+  const [mimiDurationPreset, setMimiDurationPreset] = useState<'1_MONTH' | 'FULL_TERM' | 'FULL_YEAR' | 'CUSTOM'>('FULL_YEAR');
+  const [mimiCustomDate, setMimiCustomDate] = useState('2027-06-30');
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('Password@123');
@@ -73,6 +113,18 @@ export default function AdminInstructorsPage() {
   // حالة نافذة تمديد/تعديل اشتراك المعلم
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [selectedInstructorForEdit, setSelectedInstructorForEdit] = useState<User | null>(null);
+  const [editSyncToMami, setEditSyncToMami] = useState(true);
+  const [editAddToMami, setEditAddToMami] = useState(false);
+  const [editMimiUsername, setEditMimiUsername] = useState('');
+  const [editMimiPassword, setEditMimiPassword] = useState('');
+
+  // نافذة تعديل/تمديد حساب MAMI فقط
+  const [mamiEditUser, setMamiEditUser] = useState<MamiTeacher | null>(null);
+  const [mamiEditValidityType, setMamiEditValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
+  const [mamiEditPreset, setMamiEditPreset] = useState<'1_MONTH' | 'FULL_TERM' | 'FULL_YEAR' | 'CUSTOM'>('FULL_YEAR');
+  const [mamiEditCustomDate, setMamiEditCustomDate] = useState('2027-06-30');
+  const [mamiEditStatus, setMamiEditStatus] = useState<'ACTIVE' | 'SUSPENDED'>('ACTIVE');
+  const [mamiEditSaving, setMamiEditSaving] = useState(false);
   const [editAvatar, setEditAvatar] = useState('');
   const [isUploadingEditAvatar, setIsUploadingEditAvatar] = useState(false);
   const [editValidityType, setEditValidityType] = useState<PlatformValidityType>('TIME_LIMITED');
@@ -88,6 +140,7 @@ export default function AdminInstructorsPage() {
 
   useEffect(() => {
     setMountedTime(Date.now());
+    refreshMamiUsers();
   }, []);
 
   // دوال التحقق من الصلاحية
@@ -200,38 +253,76 @@ export default function AdminInstructorsPage() {
     }
   };
 
-  // إضافة معلم جديد
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newAvatar.trim()) {
-      setNewAvatarError('يرجى رفع صورة شخصية للمدرس أولاً قبل إنشاء الحساب.');
-      return;
-    }
-    if (!newName.trim() || !newEmail.trim()) {
-      alert('يرجى ملء اسم المعلم والبريد الإلكتروني.');
-      return;
-    }
-
+  const computeValidityRange = (
+    vType: PlatformValidityType,
+    preset: '1_MONTH' | 'FULL_TERM' | 'FULL_YEAR' | 'CUSTOM',
+    customDate: string
+  ) => {
     let validityLabel = 'مفتوح مدى الحياة';
     let expiresAt: string | undefined = undefined;
-
-    if (newValidityType === 'TIME_LIMITED') {
+    if (vType === 'TIME_LIMITED') {
       const targetDate = new Date();
-      if (newDurationPreset === '1_MONTH') {
+      if (preset === '1_MONTH') {
         targetDate.setDate(targetDate.getDate() + 30);
         validityLabel = 'شهر واحد';
-      } else if (newDurationPreset === 'FULL_TERM') {
+      } else if (preset === 'FULL_TERM') {
         targetDate.setDate(targetDate.getDate() + 120);
         validityLabel = 'فصل دراسي (ترم)';
-      } else if (newDurationPreset === 'FULL_YEAR') {
+      } else if (preset === 'FULL_YEAR') {
         targetDate.setDate(targetDate.getDate() + 365);
         validityLabel = 'سنة دراسية كاملة';
       } else {
-        targetDate.setTime(new Date(newCustomDate).getTime());
-        validityLabel = `محدد حتى ${new Date(newCustomDate).toLocaleDateString('ar-EG')}`;
+        targetDate.setTime(new Date(`${customDate}T23:59:59`).getTime());
+        validityLabel = `محدد حتى ${new Date(customDate).toLocaleDateString('ar-EG')}`;
       }
       expiresAt = targetDate.toISOString();
     }
+    return { validityLabel, expiresAt };
+  };
+
+  // إضافة معلم جديد
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const includeYa7edu = targetMode === 'BOTH' || targetMode === 'YA7EDU_ONLY';
+    const includeMami = targetMode === 'BOTH' || targetMode === 'MAMI_ONLY';
+
+    if (includeYa7edu && !newAvatar.trim()) {
+      setNewAvatarError('يرجى رفع صورة شخصية للمدرس أولاً قبل إنشاء الحساب.');
+      return;
+    }
+    if (!newName.trim()) {
+      alert('يرجى إدخال اسم المعلم.');
+      return;
+    }
+    if (includeYa7edu && !newEmail.trim()) {
+      alert('يرجى إدخال البريد الإلكتروني للمعلم في YA7EDU.');
+      return;
+    }
+    if (includeMami) {
+      const targetMimiUser =
+        mimiSameCredentials && includeYa7edu ? newEmail.trim().toLowerCase() : mimiUsername.trim();
+      const targetMimiPass =
+        mimiSameCredentials && includeYa7edu ? newPassword.trim() : mimiPassword.trim();
+      if (!targetMimiUser || !targetMimiPass) {
+        alert('يرجى إدخال اسم المستخدم وكلمة المرور الخاصة بنظام MAMI.');
+        return;
+      }
+      if (targetMimiUser.length > 50) {
+        alert('اسم المستخدم في نظام MAMI يجب ألا يتجاوز 50 حرفاً. اختر "بيانات منفصلة لـ MAMI" وأدخل اسماً أقصر.');
+        return;
+      }
+    }
+
+    const { validityLabel, expiresAt } = computeValidityRange(
+      newValidityType,
+      newDurationPreset,
+      newCustomDate
+    );
+
+    const mimiValidity =
+      targetMode === 'BOTH' && mimiSeparateValidity
+        ? computeValidityRange(mimiValidityType, mimiDurationPreset, mimiCustomDate)
+        : { validityLabel, expiresAt };
 
     const res = await createInstructor({
       name: newName,
@@ -246,7 +337,15 @@ export default function AdminInstructorsPage() {
       validityExpiresAt: expiresAt,
       priceMonthly: newPriceMonthly,
       priceTerm: newPriceTerm,
-      priceYear: newPriceYear
+      priceYear: newPriceYear,
+      targetMode,
+      mimiSameCredentials: includeYa7edu ? mimiSameCredentials : false,
+      mimiUsername: mimiSameCredentials && includeYa7edu ? newEmail.trim().toLowerCase() : mimiUsername.trim(),
+      mimiPassword: mimiSameCredentials && includeYa7edu ? newPassword.trim() : mimiPassword.trim(),
+      mimiValidityType:
+        targetMode === 'BOTH' && mimiSeparateValidity ? mimiValidityType : newValidityType,
+      mimiValidityDurationLabel: mimiValidity.validityLabel,
+      mimiValidityExpiresAt: mimiValidity.expiresAt ?? null
     });
 
     if (!res.success) {
@@ -254,8 +353,18 @@ export default function AdminInstructorsPage() {
       return;
     }
 
+    if (includeMami) {
+      await refreshMamiUsers();
+    }
+
     setCreateModalOpen(false);
-    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" بسعر اشتراك ${newPriceMonthly} ج.م/شهر وحفظه في قاعدة البيانات بنجاح!`);
+    const targetSummary =
+      targetMode === 'BOTH'
+        ? 'في نظامي YA7EDU و MAMI'
+        : targetMode === 'MAMI_ONLY'
+        ? 'في نظام MAMI فقط'
+        : 'في نظام YA7EDU فقط';
+    setNotification(`تم إنشاء وتفعيل حساب المعلم "${newName}" (${targetSummary}) بنجاح!`);
     confetti({ particleCount: 90, spread: 60, origin: { y: 0.6 } });
 
     // إعادة تعيين الحقول
@@ -264,6 +373,10 @@ export default function AdminInstructorsPage() {
     setNewPhone('');
     setNewAvatar('');
     setNewAvatarError(null);
+    setMimiUsername('');
+    setMimiPassword('Password@123');
+    setMimiSameCredentials(true);
+    setMimiSeparateValidity(false);
     setNewPriceMonthly(180);
     setNewPriceTerm(450);
     setNewPriceYear(800);
@@ -276,6 +389,10 @@ export default function AdminInstructorsPage() {
     setEditValidityType(inst.validityType || 'TIME_LIMITED');
     setEditGrades(inst.assignedGradeIds || ['grade_sec_3']);
     setEditSubjects(inst.assignedSubjectIds || ['subj_g3_phys']);
+    setEditSyncToMami(Boolean(inst.mimiUsername));
+    setEditAddToMami(false);
+    setEditMimiUsername(inst.mimiUsername || inst.email);
+    setEditMimiPassword('');
     const existingContent = instructorContents.find(c => c.instructorId === inst.id);
     setEditPriceMonthly(existingContent?.priceMonthly ?? 180);
     setEditPriceTerm(existingContent?.priceTerm ?? 450);
@@ -291,26 +408,11 @@ export default function AdminInstructorsPage() {
     e.preventDefault();
     if (!selectedInstructorForEdit) return;
 
-    let validityLabel = 'مفتوح مدى الحياة';
-    let expiresAt: string | undefined = undefined;
-
-    if (editValidityType === 'TIME_LIMITED') {
-      const targetDate = new Date();
-      if (editDurationPreset === '1_MONTH') {
-        targetDate.setDate(targetDate.getDate() + 30);
-        validityLabel = 'شهر واحد';
-      } else if (editDurationPreset === 'FULL_TERM') {
-        targetDate.setDate(targetDate.getDate() + 120);
-        validityLabel = 'فصل دراسي (ترم)';
-      } else if (editDurationPreset === 'FULL_YEAR') {
-        targetDate.setDate(targetDate.getDate() + 365);
-        validityLabel = 'سنة دراسية كاملة';
-      } else {
-        targetDate.setTime(new Date(editCustomDate).getTime());
-        validityLabel = `محدد حتى ${new Date(editCustomDate).toLocaleDateString('ar-EG')}`;
-      }
-      expiresAt = targetDate.toISOString();
-    }
+    const { validityLabel, expiresAt } = computeValidityRange(
+      editValidityType,
+      editDurationPreset === 'LIFETIME' ? 'FULL_TERM' : editDurationPreset,
+      editCustomDate
+    );
 
     const res = await updateInstructorSubscription(selectedInstructorForEdit.id, {
       avatar:
@@ -325,12 +427,21 @@ export default function AdminInstructorsPage() {
       status: 'ACTIVE', // إعادة التنشيط في حال كان منتهي الصلاحية
       priceMonthly: editPriceMonthly,
       priceTerm: editPriceTerm,
-      priceYear: editPriceYear
+      priceYear: editPriceYear,
+      syncToMami: Boolean(selectedInstructorForEdit.mimiUsername) && editSyncToMami,
+      addToMami: !selectedInstructorForEdit.mimiUsername && editAddToMami,
+      mimiUsername: editMimiUsername.trim(),
+      mimiPassword: editMimiPassword.trim() || undefined,
+      mimiStatus: 'ACTIVE'
     });
 
     if (!res.success) {
       alert(res.error || 'تعذر تحديث بيانات المعلم في قاعدة البيانات');
       return;
+    }
+
+    if (selectedInstructorForEdit.mimiUsername || editAddToMami) {
+      await refreshMamiUsers();
     }
 
     setEditModalOpen(false);
@@ -341,15 +452,91 @@ export default function AdminInstructorsPage() {
   // إيقاف مؤقت أو إعادة تفعيل المعلم
   const handleToggleStatus = async (inst: User) => {
     const nextStatus: UserStatus = inst.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
-    const res = await updateInstructorSubscription(inst.id, { status: nextStatus });
+    const res = await updateInstructorSubscription(inst.id, {
+      status: nextStatus,
+      syncToMami: Boolean(inst.mimiUsername),
+      mimiStatus: nextStatus
+    });
     if (!res.success) {
       alert(res.error || 'تعذر تغيير حالة المعلم في قاعدة البيانات');
       return;
+    }
+    if (inst.mimiUsername) {
+      await refreshMamiUsers();
     }
     setNotification(
       nextStatus === 'SUSPENDED'
         ? `تم إيقاف حساب المعلم "${inst.name}" مؤقتاً في قاعدة البيانات.`
         : `تم إعادة تفعيل حساب المعلم "${inst.name}" في قاعدة البيانات.`
+    );
+  };
+
+  const handleOpenMamiEdit = (mUser: MamiTeacher) => {
+    setMamiEditUser(mUser);
+    setMamiEditValidityType(mUser.validityType === 'TIME_LIMITED' ? 'TIME_LIMITED' : 'LIFETIME');
+    setMamiEditPreset('FULL_YEAR');
+    setMamiEditCustomDate(
+      mUser.validityExpiresAt ? new Date(mUser.validityExpiresAt).toISOString().split('T')[0] : '2027-06-30'
+    );
+    setMamiEditStatus(mUser.status === 'SUSPENDED' ? 'SUSPENDED' : 'ACTIVE');
+  };
+
+  const handleMamiEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mamiEditUser) return;
+    setMamiEditSaving(true);
+    try {
+      const { validityLabel, expiresAt } = computeValidityRange(
+        mamiEditValidityType,
+        mamiEditPreset,
+        mamiEditCustomDate
+      );
+      const res = await fetch('/api/admin/instructors', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetSystem: 'MAMI_ONLY',
+          mimiUsername: mamiEditUser.username,
+          status: mamiEditStatus,
+          validityType: mamiEditValidityType,
+          validityDurationLabel: validityLabel,
+          validityExpiresAt: expiresAt ?? null
+        })
+      });
+      const result = await res.json();
+      if (!res.ok || !result.success) {
+        alert(result?.error || 'تعذر تحديث حساب MAMI');
+        return;
+      }
+      await refreshMamiUsers();
+      setMamiEditUser(null);
+      setNotification(`تم تحديث اشتراك حساب MAMI "${mamiEditUser.name}" بنجاح.`);
+    } finally {
+      setMamiEditSaving(false);
+    }
+  };
+
+  const handleToggleMamiOnlyStatus = async (mUser: MamiTeacher) => {
+    const nextStatus = mUser.status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
+    const res = await fetch('/api/admin/instructors', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetSystem: 'MAMI_ONLY',
+        mimiUsername: mUser.username,
+        status: nextStatus
+      })
+    });
+    const result = await res.json();
+    if (!res.ok || !result.success) {
+      alert(result?.error || 'تعذر تغيير حالة الحساب في MAMI');
+      return;
+    }
+    await refreshMamiUsers();
+    setNotification(
+      nextStatus === 'SUSPENDED'
+        ? `تم إيقاف حساب MAMI "${mUser.name}"`
+        : `تم تفعيل حساب MAMI "${mUser.name}"`
     );
   };
 
@@ -471,6 +658,7 @@ export default function AdminInstructorsPage() {
                 <th className="py-3.5 px-4">الصفوف الدراسية</th>
                 <th className="py-3.5 px-4">نوع الصلاحية</th>
                 <th className="py-3.5 px-4">حالة الحساب وتاريخ الانتهاء</th>
+                <th className="py-3.5 px-4">حساب نظام MAMI والمتبقي</th>
                 <th className="py-3.5 px-4 text-left">الإجراءات</th>
               </tr>
             </thead>
@@ -607,7 +795,7 @@ export default function AdminInstructorsPage() {
                             </span>
                           </div>
                           {remaining !== null && (
-                            <div className="text-[11px] text-amber-300 font-mono font-bold mt-0.5">
+                            <div className="inline-block text-[11px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md font-mono font-bold mt-1">
                               متبقي: {remaining} يوم
                             </div>
                           )}
@@ -616,6 +804,59 @@ export default function AdminInstructorsPage() {
                           </div>
                         </div>
                       )}
+                    </td>
+
+                    <td suppressHydrationWarning className="py-3.5 px-4">
+                      {(() => {
+                        const linkedMami = inst.mimiUsername
+                          ? mamiUsers.find(m => m.username === inst.mimiUsername)
+                          : undefined;
+                        if (!inst.mimiUsername) {
+                          return (
+                            <span className="text-[11px] text-slate-400">
+                              غير مضاف في MAMI
+                            </span>
+                          );
+                        }
+                        if (!linkedMami) {
+                          return (
+                            <div className="space-y-0.5">
+                              <span className="font-mono text-[11px] font-bold text-slate-700 block">
+                                {inst.mimiUsername}
+                              </span>
+                              <span className="text-[10px] text-slate-400">
+                                {mamiLoading ? 'جاري التحميل...' : 'مربوط'}
+                              </span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="space-y-1">
+                            <div className="font-mono text-[11px] font-bold text-slate-900">
+                              {linkedMami.username}
+                            </div>
+                            {linkedMami.status === 'SUSPENDED' ? (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                MAMI موقوف
+                              </span>
+                            ) : linkedMami.validityType === 'TIME_LIMITED' ? (
+                              linkedMami.isExpired ? (
+                                <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                  MAMI منتهي
+                                </span>
+                              ) : (
+                                <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono">
+                                  متبقي: {linkedMami.remainingDays ?? 0} يوم
+                                </span>
+                              )
+                            ) : (
+                              <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                MAMI مدى الحياة
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </td>
 
                     <td className="py-3.5 px-4 text-left">
@@ -658,6 +899,95 @@ export default function AdminInstructorsPage() {
         </div>
       </div>
 
+      {/* حسابات نظام MAMI المنفصلة (غير المرتبطة بحساب YA7EDU) */}
+      {(() => {
+        const linkedMamiSet = new Set(
+          instructors.map(i => i.mimiUsername).filter(Boolean) as string[]
+        );
+        const standaloneMami = mamiUsers.filter(m => !linkedMamiSet.has(m.username));
+        if (standaloneMami.length === 0) return null;
+        return (
+          <div className="rounded-3xl bg-white border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 flex items-center justify-between bg-slate-50/60">
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                  حسابات المدرسين في نظام MAMI (الحضور والسناتر)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  المدرسون المضافون في نظام MAMI فقط ومتابعة الأيام المتبقية على اشتراكهم.
+                </p>
+              </div>
+              <span className="text-xs font-bold px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                {standaloneMami.length} حساب
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-white/80 text-slate-500 text-[10px] border-b border-slate-200">
+                  <tr>
+                    <th className="py-3 px-4">المدرس</th>
+                    <th className="py-3 px-4">اسم المستخدم (Username)</th>
+                    <th className="py-3 px-4">السنتر</th>
+                    <th className="py-3 px-4">الاشتراك والمتبقي</th>
+                    <th className="py-3 px-4 text-left">الإجراءات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {standaloneMami.map(m => (
+                    <tr key={m.username} className="hover:bg-slate-50 transition">
+                      <td className="py-3 px-4 font-bold text-slate-900">{m.name}</td>
+                      <td className="py-3 px-4 font-mono text-slate-700">{m.username}</td>
+                      <td className="py-3 px-4 text-slate-500">{m.linkedCenter || '—'}</td>
+                      <td className="py-3 px-4">
+                        {m.status === 'SUSPENDED' ? (
+                          <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                            موقوف مؤقتاً
+                          </span>
+                        ) : m.validityType === 'TIME_LIMITED' ? (
+                          m.isExpired ? (
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                              منتهي الصلاحية {m.validityExpiresAt ? `(${new Date(m.validityExpiresAt).toLocaleDateString('ar-EG')})` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-mono">
+                              متبقي: {m.remainingDays ?? 0} يوم {m.validityExpiresAt ? `• حتى ${new Date(m.validityExpiresAt).toLocaleDateString('ar-EG')}` : ''}
+                            </span>
+                          )
+                        ) : (
+                          <span className="inline-block text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            مدى الحياة
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-left">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => handleOpenMamiEdit(m)}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-[11px] font-bold transition"
+                          >
+                            تجديد/تعديل
+                          </button>
+                          <button
+                            onClick={() => handleToggleMamiOnlyStatus(m)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                              m.status === 'SUSPENDED'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                : 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100'
+                            }`}
+                          >
+                            {m.status === 'SUSPENDED' ? 'تفعيل' : 'إيقاف'}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* نافذة إنشاء معلم جديد (Admin Only) */}
       {createModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
@@ -680,7 +1010,38 @@ export default function AdminInstructorsPage() {
             </div>
 
             <form onSubmit={handleCreateSubmit} className="space-y-4 text-xs">
-              {/* رفع صورة المدرس الشخصية (مطلوب) */}
+              {/* اختيار النظام المستهدف */}
+              <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+                <label className="text-slate-900 font-bold block">
+                  إضافة المدرس إلى أي نظام؟
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    { id: 'BOTH', title: 'الاثنين معاً', desc: 'YA7EDU + MAMI' },
+                    { id: 'YA7EDU_ONLY', title: 'YA7EDU فقط', desc: 'منصة الدروس فقط' },
+                    { id: 'MAMI_ONLY', title: 'MAMI فقط', desc: 'نظام الحضور والسناتر' }
+                  ].map(opt => (
+                    <button
+                      type="button"
+                      key={opt.id}
+                      onClick={() => setTargetMode(opt.id as any)}
+                      className={`p-2.5 rounded-xl border text-right transition cursor-pointer ${
+                        targetMode === opt.id
+                          ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-blue-300'
+                      }`}
+                    >
+                      <div className="font-bold text-xs">{opt.title}</div>
+                      <div className={`text-[10px] mt-0.5 ${targetMode === opt.id ? 'text-blue-100' : 'text-slate-500'}`}>
+                        {opt.desc}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* رفع صورة المدرس الشخصية (مطلوب لـ YA7EDU واختياري لـ MAMI فقط) */}
+              {targetMode !== 'MAMI_ONLY' && (
               <div
                 className={`p-4 rounded-2xl border transition ${
                   newAvatarError
@@ -761,6 +1122,7 @@ export default function AdminInstructorsPage() {
                   </label>
                 </div>
               </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -775,8 +1137,9 @@ export default function AdminInstructorsPage() {
                   />
                 </div>
 
+                {targetMode !== 'MAMI_ONLY' && (
                 <div>
-                  <label className="text-slate-700 font-semibold block mb-1">البريد الإلكتروني المهني *</label>
+                  <label className="text-slate-700 font-semibold block mb-1">البريد الإلكتروني المهني (YA7EDU) *</label>
                   <input
                     type="email"
                     required
@@ -786,8 +1149,10 @@ export default function AdminInstructorsPage() {
                     className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-slate-900 font-mono focus:outline-none focus:border-blue-500"
                   />
                 </div>
+                )}
               </div>
 
+              {targetMode !== 'MAMI_ONLY' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="text-slate-700 font-semibold block mb-1">رقم الهاتف / الواتساب</label>
@@ -801,7 +1166,7 @@ export default function AdminInstructorsPage() {
                 </div>
 
                 <div>
-                  <label className="text-slate-700 font-semibold block mb-1">كلمة المرور الابتدائية *</label>
+                  <label className="text-slate-700 font-semibold block mb-1">كلمة المرور الابتدائية (YA7EDU) *</label>
                   <input
                     type="text"
                     required
@@ -811,7 +1176,159 @@ export default function AdminInstructorsPage() {
                   />
                 </div>
               </div>
+              )}
 
+              {/* بيانات حساب MAMI */}
+              {(targetMode === 'BOTH' || targetMode === 'MAMI_ONLY') && (
+                <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-slate-900 font-bold block">
+                      بيانات دخول المدرس في نظام MAMI (الحضور والسناتر):
+                    </label>
+                    {targetMode === 'BOTH' && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMimiSameCredentials(true)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            mimiSameCredentials
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white border border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          نفس البيانات
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMimiSameCredentials(false)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${
+                            !mimiSameCredentials
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-white border border-slate-200 text-slate-600'
+                          }`}
+                        >
+                          بيانات منفصلة
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {targetMode === 'BOTH' && mimiSameCredentials ? (
+                    <div className="p-3 rounded-xl bg-white border border-emerald-200 text-[11px] text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span>
+                        سيتم استخدام نفس اسم المستخدم (<strong className="font-mono text-emerald-700">{newEmail.trim().toLowerCase() || '—'}</strong>) ونفس كلمة المرور في النظامين.
+                      </span>
+                      {newEmail.trim().length > 50 && (
+                        <span className="text-rose-600 font-bold">تنبيه: تجاوز 50 حرفاً، استخدم بيانات منفصلة</span>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">اسم المستخدم في MAMI *</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={50}
+                          dir="ltr"
+                          value={mimiUsername}
+                          onChange={e => setMimiUsername(e.target.value)}
+                          placeholder="teacher_mami"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-emerald-500 text-left"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-700 block mb-1">كلمة المرور في MAMI *</label>
+                        <input
+                          type="text"
+                          required
+                          dir="ltr"
+                          value={mimiPassword}
+                          onChange={e => setMimiPassword(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-slate-900 font-mono focus:outline-none focus:border-emerald-500 text-left"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {targetMode === 'BOTH' && (
+                    <div className="pt-2 border-t border-emerald-200/80 space-y-2">
+                      <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={mimiSeparateValidity}
+                          onChange={e => setMimiSeparateValidity(e.target.checked)}
+                          className="rounded border-slate-300"
+                        />
+                        <span>تحديد مدة اشتراك مختلفة لنظام MAMI (الافتراضي نفس مدة YA7EDU)</span>
+                      </label>
+                      {mimiSeparateValidity && (
+                        <div className="p-3 rounded-xl bg-white border border-emerald-200 space-y-2">
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setMimiValidityType('LIFETIME')}
+                              className={`p-2 rounded-lg border text-[11px] font-bold ${
+                                mimiValidityType === 'LIFETIME'
+                                  ? 'bg-emerald-600 text-white border-emerald-600'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              MAMI: مدى الحياة
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setMimiValidityType('TIME_LIMITED')}
+                              className={`p-2 rounded-lg border text-[11px] font-bold ${
+                                mimiValidityType === 'TIME_LIMITED'
+                                  ? 'bg-blue-600 text-white border-blue-600'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              MAMI: محدد المدة
+                            </button>
+                          </div>
+                          {mimiValidityType === 'TIME_LIMITED' && (
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {[
+                                { id: '1_MONTH', label: 'شهر' },
+                                { id: 'FULL_TERM', label: 'ترم' },
+                                { id: 'FULL_YEAR', label: 'سنة' },
+                                { id: 'CUSTOM', label: 'تاريخ' }
+                              ].map(p => (
+                                <button
+                                  type="button"
+                                  key={p.id}
+                                  onClick={() => setMimiDurationPreset(p.id as any)}
+                                  className={`py-1 rounded-lg text-[11px] font-bold ${
+                                    mimiDurationPreset === p.id
+                                      ? 'bg-blue-600 text-white'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {p.label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {mimiValidityType === 'TIME_LIMITED' && mimiDurationPreset === 'CUSTOM' && (
+                            <input
+                              type="date"
+                              value={mimiCustomDate}
+                              onChange={e => setMimiCustomDate(e.target.value)}
+                              className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono"
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* الصفوف الدراسية والمواد وأسعار الطلاب (لـ YA7EDU فقط) */}
+              {targetMode !== 'MAMI_ONLY' && (
+              <>
               {/* الصفوف الدراسية المسندة */}
               <div>
                 <label className="text-slate-700 font-semibold block mb-1.5">
@@ -919,6 +1436,8 @@ export default function AdminInstructorsPage() {
                   </div>
                 </div>
               </div>
+              </>
+              )}
 
               {/* نوع وصلاحية اشتراك المعلم في المنصة */}
               <div className="p-4 rounded-2xl bg-white/80 border border-slate-200 space-y-3">
@@ -1228,6 +1747,74 @@ export default function AdminInstructorsPage() {
                 </div>
               </div>
 
+              {/* ربط أو مزامنة مع نظام MAMI */}
+              <div className="p-4 rounded-2xl bg-emerald-50/60 border border-emerald-200 space-y-2.5">
+                {selectedInstructorForEdit.mimiUsername ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">
+                        مربوط في نظام MAMI بـ: <span className="font-mono text-emerald-700">{selectedInstructorForEdit.mimiUsername}</span>
+                      </span>
+                    </div>
+                    <label className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editSyncToMami}
+                        onChange={e => setEditSyncToMami(e.target.checked)}
+                      />
+                      <span>تطبيق نفس التمديد وحالة الاشتراك على نظام MAMI أيضاً</span>
+                    </label>
+                    {editSyncToMami && (
+                      <div>
+                        <label className="text-[11px] font-semibold text-slate-600 block mb-1">
+                          تغيير كلمة مرور MAMI (اختياري):
+                        </label>
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={editMimiPassword}
+                          onChange={e => setEditMimiPassword(e.target.value)}
+                          placeholder="اتركه فارغاً للإبقاء على الحالية"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono text-left"
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-900 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editAddToMami}
+                        onChange={e => setEditAddToMami(e.target.checked)}
+                      />
+                      <span>إضافة وربط هذا المدرس بنظام MAMI الآن</span>
+                    </label>
+                    {editAddToMami && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        <input
+                          type="text"
+                          maxLength={50}
+                          dir="ltr"
+                          value={editMimiUsername}
+                          onChange={e => setEditMimiUsername(e.target.value)}
+                          placeholder="اسم المستخدم في MAMI"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono text-left"
+                        />
+                        <input
+                          type="text"
+                          dir="ltr"
+                          value={editMimiPassword}
+                          onChange={e => setEditMimiPassword(e.target.value)}
+                          placeholder="كلمة المرور في MAMI"
+                          className="w-full bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-mono text-left"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
               {/* رقم الواتساب المعتمد لتجديد الاشتراكات */}
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
                 <div className="flex items-center gap-2 text-emerald-300">
@@ -1259,6 +1846,124 @@ export default function AdminInstructorsPage() {
                   className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-lg shadow-blue-600/30 cursor-pointer"
                 >
                   حفظ وتطبيق التمديد
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* نافذة تعديل اشتراك حساب MAMI منفصل */}
+      {mamiEditUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white border border-slate-200 p-6 shadow-2xl relative">
+            <button
+              onClick={() => setMamiEditUser(null)}
+              className="absolute top-4 left-4 p-2 rounded-xl bg-slate-100 text-slate-500 hover:text-slate-900"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <h3 className="text-base font-extrabold text-slate-900 mb-1">
+              تجديد وتعديل اشتراك MAMI
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              {mamiEditUser.name} — <span className="font-mono">{mamiEditUser.username}</span>
+            </p>
+            <form onSubmit={handleMamiEditSubmit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMamiEditStatus('ACTIVE')}
+                  className={`p-2.5 rounded-xl border font-bold ${
+                    mamiEditStatus === 'ACTIVE'
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-700'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  حساب نشط
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMamiEditStatus('SUSPENDED')}
+                  className={`p-2.5 rounded-xl border font-bold ${
+                    mamiEditStatus === 'SUSPENDED'
+                      ? 'bg-rose-50 border-rose-400 text-rose-700'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  موقوف مؤقتاً
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMamiEditValidityType('LIFETIME')}
+                  className={`p-2.5 rounded-xl border font-bold ${
+                    mamiEditValidityType === 'LIFETIME'
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  مدى الحياة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMamiEditValidityType('TIME_LIMITED')}
+                  className={`p-2.5 rounded-xl border font-bold ${
+                    mamiEditValidityType === 'TIME_LIMITED'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white border-slate-200 text-slate-600'
+                  }`}
+                >
+                  محدد المدة
+                </button>
+              </div>
+              {mamiEditValidityType === 'TIME_LIMITED' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[
+                      { id: '1_MONTH', label: '+ شهر' },
+                      { id: 'FULL_TERM', label: '+ ترم' },
+                      { id: 'FULL_YEAR', label: '+ سنة' },
+                      { id: 'CUSTOM', label: 'تاريخ' }
+                    ].map(p => (
+                      <button
+                        type="button"
+                        key={p.id}
+                        onClick={() => setMamiEditPreset(p.id as any)}
+                        className={`py-1.5 rounded-lg font-bold ${
+                          mamiEditPreset === p.id
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+                  {mamiEditPreset === 'CUSTOM' && (
+                    <input
+                      type="date"
+                      value={mamiEditCustomDate}
+                      onChange={e => setMamiEditCustomDate(e.target.value)}
+                      className="w-full bg-white border border-slate-300 rounded-xl px-3 py-1.5 font-mono"
+                    />
+                  )}
+                </div>
+              )}
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMamiEditUser(null)}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={mamiEditSaving}
+                  className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                >
+                  {mamiEditSaving ? 'جاري الحفظ...' : 'حفظ التغييرات'}
                 </button>
               </div>
             </form>

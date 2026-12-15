@@ -170,6 +170,7 @@ export async function GET() {
         validityType: u.validityType as any,
         validityDurationLabel: u.validityDurationLabel || undefined,
         validityExpiresAt: u.validityExpiresAt ? u.validityExpiresAt.toISOString() : undefined,
+        mimiUsername: u.mimiUsername || undefined,
         joinedAt: u.joinedAt.toISOString()
       };
     });

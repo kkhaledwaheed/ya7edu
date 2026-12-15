@@ -195,6 +195,7 @@ export interface User {
   validityType?: PlatformValidityType;
   validityDurationLabel?: string;
   validityExpiresAt?: string;
+  mimiUsername?: string;
   joinedAt: string;
 }
 

@@ -117,7 +117,14 @@ interface LMSContextType {
     priceMonthly?: number;
     priceTerm?: number;
     priceYear?: number;
-  }) => Promise<{ success: boolean; user?: User; error?: string }>;
+    targetMode?: 'YA7EDU_ONLY' | 'MAMI_ONLY' | 'BOTH';
+    mimiSameCredentials?: boolean;
+    mimiUsername?: string;
+    mimiPassword?: string;
+    mimiValidityType?: PlatformValidityType;
+    mimiValidityDurationLabel?: string;
+    mimiValidityExpiresAt?: string | null;
+  }) => Promise<{ success: boolean; user?: User; mamiUser?: any; error?: string }>;
   updateInstructorSubscription: (
     instructorId: string,
     updates: {
@@ -131,8 +138,16 @@ interface LMSContextType {
       priceMonthly?: number;
       priceTerm?: number;
       priceYear?: number;
+      syncToMami?: boolean;
+      addToMami?: boolean;
+      mimiUsername?: string;
+      mimiPassword?: string;
+      mimiStatus?: UserStatus;
+      mimiValidityType?: PlatformValidityType;
+      mimiValidityDurationLabel?: string;
+      mimiValidityExpiresAt?: string | null;
     }
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; mamiUser?: any; error?: string }>;
 
   // 4-Tab Instructor Content & Course Player State
   instructorContents: InstructorContent[];
@@ -803,7 +818,14 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     priceMonthly?: number;
     priceTerm?: number;
     priceYear?: number;
-  }): Promise<{ success: boolean; user?: User; error?: string }> => {
+    targetMode?: 'YA7EDU_ONLY' | 'MAMI_ONLY' | 'BOTH';
+    mimiSameCredentials?: boolean;
+    mimiUsername?: string;
+    mimiPassword?: string;
+    mimiValidityType?: PlatformValidityType;
+    mimiValidityDurationLabel?: string;
+    mimiValidityExpiresAt?: string | null;
+  }): Promise<{ success: boolean; user?: User; mamiUser?: any; error?: string }> => {
     try {
       const res = await fetch('/api/admin/instructors', {
         method: 'POST',
@@ -811,7 +833,19 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(data)
       });
       const result = await res.json();
-      if (!res.ok || !result.success || !result.instructor) {
+      if (!res.ok || !result.success) {
+        return { success: false, error: result?.error || 'فشل حفظ المعلم في قاعدة البيانات' };
+      }
+
+      if (data.targetMode === 'MAMI_ONLY') {
+        logAudit(
+          'INSTRUCTOR_CREATED_BY_ADMIN',
+          `Admin created MAMI-only teacher ${data.name} (${data.mimiUsername || data.email})`
+        );
+        return { success: true, mamiUser: result.mamiUser };
+      }
+
+      if (!result.instructor) {
         return { success: false, error: result?.error || 'فشل حفظ المعلم في قاعدة البيانات' };
       }
 
@@ -824,10 +858,10 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
 
       logAudit(
         'INSTRUCTOR_CREATED_BY_ADMIN',
-        `Admin created instructor ${data.name} with validity ${data.validityDurationLabel} (${data.validityType})`
+        `Admin created instructor ${data.name} with validity ${data.validityDurationLabel} (${data.validityType}) [mode=${data.targetMode || 'YA7EDU_ONLY'}]`
       );
 
-      return { success: true, user: result.instructor };
+      return { success: true, user: result.instructor, mamiUser: result.mamiUser };
     } catch (err: any) {
       console.error('Failed to persist instructor to VPS:', err);
       return { success: false, error: err?.message || 'تعذر الاتصال بقاعدة البيانات' };
@@ -847,8 +881,16 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       priceMonthly?: number;
       priceTerm?: number;
       priceYear?: number;
+      syncToMami?: boolean;
+      addToMami?: boolean;
+      mimiUsername?: string;
+      mimiPassword?: string;
+      mimiStatus?: UserStatus;
+      mimiValidityType?: PlatformValidityType;
+      mimiValidityDurationLabel?: string;
+      mimiValidityExpiresAt?: string | null;
     }
-  ): Promise<{ success: boolean; error?: string }> => {
+  ): Promise<{ success: boolean; mamiUser?: any; error?: string }> => {
     const prevUsers = users;
     setUsers(prev =>
       prev.map(u => (u.id === instructorId ? { ...u, ...updates } : u))
@@ -899,7 +941,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         'INSTRUCTOR_SUBSCRIPTION_UPDATED',
         `Admin updated subscription/validity for instructor ${instructorId}: ${updates.validityDurationLabel || updates.status}`
       );
-      return { success: true };
+      return { success: true, mamiUser: result.mamiUser };
     } catch (err: any) {
       setUsers(prevUsers);
       console.error('Failed to update instructor validity in VPS:', err);
