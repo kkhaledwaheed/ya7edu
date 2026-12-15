@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export async function GET() {
   try {
@@ -14,6 +15,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { id: providedId, nameAr, nameEn, stage = 'المرحلة الثانوية', description = '' } = await request.json();
     if (!nameAr || !String(nameAr).trim()) {
@@ -38,6 +41,8 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { id, nameAr, nameEn, stage, description } = await request.json();
     if (!id) return NextResponse.json({ success: false, error: 'Missing grade id' }, { status: 400 });
@@ -59,6 +64,8 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');

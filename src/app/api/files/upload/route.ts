@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { writeFile, mkdir } from 'fs/promises';
 import path from 'path';
+import { requireRole } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
+  const { errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR', 'STUDENT']);
+  if (errorResponse) return errorResponse;
   try {
     const formData = await req.formData();
     const file = formData.get('file') as File | null;
@@ -16,11 +19,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'لم يتم إرفاق ملف' }, { status: 400 });
     }
 
+    const baseName = path.basename(file.name || 'upload.bin');
+    const ext = path.extname(baseName).toLowerCase();
+    const allowedExts = ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.doc', '.docx', '.ppt', '.pptx'];
+    if (!allowedExts.includes(ext)) {
+      return NextResponse.json(
+        { success: false, error: 'نوع الملف غير مسموح به' },
+        { status: 400 }
+      );
+    }
+
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
     const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
 
-    const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeFileName = baseName.replace(/[^a-zA-Z0-9._-]/g, '_');
     const prefix = folder === 'avatars' ? 'avatar' : 'doc';
     const uniqueName = `${prefix}_${Date.now()}_${safeFileName}`;
 

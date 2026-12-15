@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export async function POST(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const {
       studentId,

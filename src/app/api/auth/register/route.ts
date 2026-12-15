@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { formatSafeUser, setSessionCookie } from '@/lib/auth-session';
 
 export async function POST(request: Request) {
   try {
@@ -71,18 +72,12 @@ export async function POST(request: Request) {
       }
     });
 
-    const safeUser = {
-      id: newUser.id,
-      name: newUser.name,
-      email: newUser.email,
-      phone: newUser.phone || undefined,
-      role: newUser.role,
-      status: newUser.status,
-      avatar: newUser.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      gradeId: newUser.gradeId || undefined,
-      headline: newUser.headline || undefined,
-      joinedAt: newUser.joinedAt.toISOString()
-    };
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+    await setSessionCookie(newUser.id, newUser.role, isHttps);
+
+    const safeUser = formatSafeUser(newUser);
 
     return NextResponse.json({
       success: true,

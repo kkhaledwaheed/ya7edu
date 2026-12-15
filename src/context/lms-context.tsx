@@ -124,6 +124,8 @@ interface LMSContextType {
     mimiValidityType?: PlatformValidityType;
     mimiValidityDurationLabel?: string;
     mimiValidityExpiresAt?: string | null;
+    mimiAccountRole?: 'admin' | 'assistant';
+    mimiTeacherUsername?: string;
   }) => Promise<{ success: boolean; user?: User; mamiUser?: any; error?: string }>;
   updateInstructorSubscription: (
     instructorId: string,
@@ -197,9 +199,20 @@ interface LMSContextType {
 
 const LMSContext = createContext<LMSContextType | undefined>(undefined);
 
+const GUEST_USER: User = {
+  id: 'guest',
+  name: 'زائر',
+  email: '',
+  role: 'STUDENT',
+  status: 'ACTIVE',
+  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+  joinedAt: new Date(0).toISOString()
+};
+
 export function LMSProvider({ children }: { children: React.ReactNode }) {
-  // Current user state (consistently initialized for SSR, hydrated from localStorage in useEffect)
-  const [currentUser, setCurrentUser] = useState<User>(mockUsers[0]);
+  // Current user state (never default to ADMIN before server-side session verification)
+  const [currentUser, setCurrentUser] = useState<User>(GUEST_USER);
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [impersonatedByAdmin, setImpersonatedByAdmin] = useState(false);
   const [isLoadingLiveDb, setIsLoadingLiveDb] = useState(true);
   const [isLiveDbReady, setIsLiveDbReady] = useState(false);
@@ -229,24 +242,44 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [academicGrades, setAcademicGrades] = useState<AcademicGrade[]>(mockAcademicGrades);
   const [allSubjects, setAllSubjects] = useState<Subject[]>(mockSubjects);
 
-  // Hydrate user session from localStorage on mount (DB collections always come from VPS MySQL)
+  // Verify real HttpOnly session cookie on mount via /api/auth/me
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem('ya7edu_session_user');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && parsed.id) {
-          setCurrentUser(parsed);
-          if (parsed.gradeId) {
-            setStudentGradeIdState(parsed.gradeId);
+    let active = true;
+    const hydrateSession = async () => {
+      try {
+        const res = await fetch('/api/auth/me', { cache: 'no-store' });
+        const data = await res.json();
+        if (!active) return;
+        if (res.ok && data?.authenticated && data?.user?.id) {
+          setCurrentUser(data.user);
+          setIsAuthenticated(true);
+          try {
+            localStorage.setItem('ya7edu_session_user', JSON.stringify(data.user));
+          } catch {}
+          if (data.user.gradeId) {
+            setStudentGradeIdState(data.user.gradeId);
           }
+        } else {
+          setCurrentUser(GUEST_USER);
+          setIsAuthenticated(false);
+          try {
+            localStorage.removeItem('ya7edu_session_user');
+          } catch {}
         }
+      } catch (e) {
+        console.warn('Session verification error:', e);
+        if (active) {
+          setCurrentUser(GUEST_USER);
+          setIsAuthenticated(false);
+        }
+      } finally {
+        if (active) setIsHydrated(true);
       }
-    } catch (e) {
-      console.warn('LMS Context localStorage hydration error:', e);
-    } finally {
-      setIsHydrated(true);
-    }
+    };
+    hydrateSession();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Fetch live data directly from VPS MySQL via Next.js bootstrap API
@@ -266,20 +299,18 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       if (data.subjects) setAllSubjects(data.subjects);
       if (data.users) {
         setUsers(data.users);
-        // Refresh active session profile if user is logged in
-        try {
-          const storedUserStr = localStorage.getItem('ya7edu_session_user');
-          if (storedUserStr) {
-            const storedUser = JSON.parse(storedUserStr);
-            const matched = data.users.find((u: User) => u.id === storedUser.id || u.email === storedUser.email);
-            if (matched) {
-              setCurrentUser(matched);
+        // Refresh active session profile if user is authenticated
+        setCurrentUser(prev => {
+          if (prev.id === 'guest') return prev;
+          const matched = data.users.find((u: User) => u.id === prev.id);
+          if (matched) {
+            try {
               localStorage.setItem('ya7edu_session_user', JSON.stringify(matched));
-            } else {
-              setCurrentUser(storedUser);
-            }
+            } catch {}
+            return matched;
           }
-        } catch {}
+          return prev;
+        });
       }
       if (data.instructorContents) setInstructorContents(data.instructorContents);
       if (data.vouchers) setVouchers(data.vouchers);
@@ -315,6 +346,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
 
   const loginUser = (user: User) => {
     setCurrentUser(user);
+    setIsAuthenticated(true);
     setUsers(prev => {
       const exists = prev.some(u => u.id === user.id || u.email === user.email);
       if (!exists) return [user, ...prev];
@@ -327,14 +359,16 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         localStorage.setItem('ya7edu_student_grade', user.gradeId);
       }
     } catch {}
+    refreshLMSData();
   };
 
-  const logout = () => {
+  const logout = async () => {
     try {
+      await fetch('/api/auth/logout', { method: 'POST' });
       localStorage.removeItem('ya7edu_session_user');
     } catch {}
-    const defaultStudent = users.find(u => u.role === 'STUDENT') || mockUsers[4];
-    setCurrentUser(defaultStudent);
+    setIsAuthenticated(false);
+    setCurrentUser(GUEST_USER);
     if (typeof window !== 'undefined') {
       window.location.href = '/login';
     }
@@ -546,9 +580,9 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   };
 
   const switchRole = (role: UserRole) => {
+    if (!isAuthenticated || currentUser.role !== 'ADMIN') return;
     setImpersonatedByAdmin(false);
-    let target = users.find(u => u.role === role && u.status === 'ACTIVE');
-    if (!target) target = mockUsers.find(u => u.role === role);
+    const target = users.find(u => u.role === role && u.status === 'ACTIVE');
     if (target) {
       setCurrentUser(target);
       if (target.gradeId) {
@@ -558,6 +592,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   };
 
   const impersonateUser = (userId: string) => {
+    if (!isAuthenticated || currentUser.role !== 'ADMIN') return;
     const target = users.find(u => u.id === userId);
     if (target) {
       setCurrentUser(target);
@@ -568,10 +603,14 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   };
 
   const stopImpersonating = () => {
-    const admin = users.find(u => u.role === 'ADMIN') || mockUsers[0];
-    setCurrentUser(admin);
+    const admin = users.find(u => u.role === 'ADMIN');
+    if (admin) {
+      setCurrentUser(admin);
+    }
     setImpersonatedByAdmin(false);
-    logAudit('IMPERSONATION_ENDED', `Admin returned to active session as ${admin.name}`);
+    if (admin) {
+      logAudit('IMPERSONATION_ENDED', `Admin returned to active session as ${admin.name}`);
+    }
   };
 
   // Subscriptions logic
@@ -825,6 +864,8 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     mimiValidityType?: PlatformValidityType;
     mimiValidityDurationLabel?: string;
     mimiValidityExpiresAt?: string | null;
+    mimiAccountRole?: 'admin' | 'assistant';
+    mimiTeacherUsername?: string;
   }): Promise<{ success: boolean; user?: User; mamiUser?: any; error?: string }> => {
     try {
       const res = await fetch('/api/admin/instructors', {

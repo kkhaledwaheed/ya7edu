@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,6 +63,8 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { courseId, status, rejectionReason } = await request.json();
 

@@ -58,6 +58,7 @@ model Subject {
 model User {
   id                    String                 @id @default(uuid())
   email                 String                 @unique
+  username              String?                @unique
   name                  String
   phone                 String?
   passwordHash          String?

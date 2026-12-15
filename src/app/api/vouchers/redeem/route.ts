@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export async function POST(request: Request) {
+  const { user: authUser, errorResponse } = await requireRole(['STUDENT', 'ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
-    const { code, studentId, instructorId, subjectId } = await request.json();
+    const body = await request.json();
+    const { code, studentId: rawStudentId, instructorId, subjectId } = body;
+    const studentId = authUser!.role === 'ADMIN' ? (rawStudentId || authUser!.id) : authUser!.id;
 
     if (!code || !studentId) {
       return NextResponse.json(

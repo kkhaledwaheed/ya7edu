@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { requireRole } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,12 +9,16 @@ const MAMI_API_URL =
   process.env.MAMI_API_URL || 'http://107.173.52.132/social/social1/mimi/api.php';
 
 async function callMamiApi(payload?: Record<string, any>) {
+  const adminSecret = process.env.MAMI_ADMIN_SECRET || '';
   const res = await fetch(
     MAMI_API_URL,
     payload
       ? {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminSecret ? { 'X-Admin-Secret': adminSecret } : {})
+          },
           body: JSON.stringify(payload),
           cache: 'no-store'
         }
@@ -30,30 +35,36 @@ async function callMamiApi(payload?: Record<string, any>) {
 }
 
 export async function GET() {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { ok, status, data } = await callMamiApi();
     if (!ok) {
       return NextResponse.json(
-        { success: false, error: data?.error || 'تعذر الاتصال بنظام MAMI', mamiUsers: [] },
+        { success: false, error: data?.error || 'تعذر الاتصال بالسيستم', mamiUsers: [], mamiAssistants: [] },
         { status: status || 502 }
       );
     }
-    const allUsers = Array.isArray(data?.users) ? data.users : [];
+    const allUsers = (Array.isArray(data?.users) ? data.users : []).filter((u: any) => !u.isSuperAdmin);
     const mamiTeachers = allUsers.filter((u: any) => u.role === 'admin');
+    const mamiAssistants = allUsers.filter((u: any) => u.role === 'assistant');
     return NextResponse.json({
       success: true,
       mamiUsers: mamiTeachers,
+      mamiAssistants,
       mamiAllUsers: allUsers
     });
   } catch (error: any) {
     return NextResponse.json(
-      { success: false, error: error?.message || 'تعذر الاتصال بنظام MAMI', mamiUsers: [] },
+      { success: false, error: error?.message || 'تعذر الاتصال بالسيستم', mamiUsers: [], mamiAssistants: [] },
       { status: 500 }
     );
   }
 }
 
 export async function POST(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const data = await request.json();
     const {
@@ -76,7 +87,9 @@ export async function POST(request: Request) {
       mimiPassword: rawMimiPassword,
       mimiValidityType,
       mimiValidityDurationLabel,
-      mimiValidityExpiresAt
+      mimiValidityExpiresAt,
+      mimiAccountRole = 'admin',
+      mimiTeacherUsername
     } = data;
 
     const cleanMonthly = Number(priceMonthly) > 0 ? Number(priceMonthly) : 180;
@@ -129,7 +142,7 @@ export async function POST(request: Request) {
     if (includeMami) {
       if (!resolvedMimiUsername || !resolvedMimiPassword) {
         return NextResponse.json(
-          { success: false, error: 'اسم المستخدم وكلمة المرور لنظام MAMI مطلوبان' },
+          { success: false, error: 'اسم المستخدم وكلمة المرور للسيستم مطلوبان' },
           { status: 400 }
         );
       }
@@ -138,8 +151,14 @@ export async function POST(request: Request) {
           {
             success: false,
             error:
-              'اسم المستخدم في نظام MAMI يجب ألا يتجاوز 50 حرفاً (استخدم بيانات منفصلة لـ MAMI إذا كان البريد طويلاً)'
+              'اسم المستخدم في السيستم يجب ألا يتجاوز 50 حرفاً (استخدم بيانات منفصلة للسيستم إذا كان البريد طويلاً)'
           },
+          { status: 400 }
+        );
+      }
+      if (mimiAccountRole === 'assistant' && !String(mimiTeacherUsername || '').trim()) {
+        return NextResponse.json(
+          { success: false, error: 'يرجى اختيار المدرس المرتبط بحساب المساعد في السيستم' },
           { status: 400 }
         );
       }
@@ -152,6 +171,7 @@ export async function POST(request: Request) {
 
     let createdMamiUser: any = null;
     if (includeMami) {
+      const effectiveRole = mimiAccountRole === 'assistant' && !includeYa7edu ? 'assistant' : 'admin';
       const effectiveMimiValidityType = mimiValidityType || validityType;
       const effectiveMimiValidityLabel =
         mimiValidityDurationLabel !== undefined ? mimiValidityDurationLabel : validityDurationLabel;
@@ -163,7 +183,8 @@ export async function POST(request: Request) {
         username: resolvedMimiUsername,
         password: resolvedMimiPassword,
         name: String(name).trim(),
-        role: 'admin',
+        role: effectiveRole,
+        ...(effectiveRole === 'assistant' ? { teacherUsername: String(mimiTeacherUsername || '').trim() } : {}),
         profileImage: cleanAvatar,
         validityType: effectiveMimiValidityType,
         validityDurationLabel: effectiveMimiValidityLabel,
@@ -174,7 +195,7 @@ export async function POST(request: Request) {
         return NextResponse.json(
           {
             success: false,
-            error: mamiRes.data?.error || 'فشل إنشاء حساب المدرس في نظام MAMI'
+            error: mamiRes.data?.error || 'فشل إنشاء الحساب في السيستم'
           },
           { status: mamiRes.status >= 400 ? mamiRes.status : 400 }
         );
@@ -345,6 +366,8 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const data = await request.json();
     const {
@@ -370,12 +393,12 @@ export async function PUT(request: Request) {
       mimiValidityExpiresAt
     } = data;
 
-    // Standalone MAMI user update (for teachers added to MAMI only)
+    // Standalone System user update (for teachers or assistants in السيستم)
     if (targetSystem === 'MAMI_ONLY') {
       const targetMimiUser = String(rawMimiUsername || '').trim();
       if (!targetMimiUser) {
         return NextResponse.json(
-          { success: false, error: 'اسم المستخدم في نظام MAMI مطلوب' },
+          { success: false, error: 'اسم المستخدم في السيستم مطلوب' },
           { status: 400 }
         );
       }
@@ -396,7 +419,7 @@ export async function PUT(request: Request) {
       });
       if (!mamiRes.ok || !mamiRes.data?.success) {
         return NextResponse.json(
-          { success: false, error: mamiRes.data?.error || 'فشل تحديث بيانات المدرس في نظام MAMI' },
+          { success: false, error: mamiRes.data?.error || 'فشل تحديث البيانات في السيستم' },
           { status: mamiRes.status >= 400 ? mamiRes.status : 400 }
         );
       }
@@ -463,13 +486,13 @@ export async function PUT(request: Request) {
     if (addToMami && !existingInstructor.mimiUsername) {
       if (!requestedMimiUsername || !rawMimiPassword || !String(rawMimiPassword).trim()) {
         return NextResponse.json(
-          { success: false, error: 'أدخل اسم المستخدم وكلمة المرور لربط المدرس بنظام MAMI' },
+          { success: false, error: 'أدخل اسم المستخدم وكلمة المرور لربط المدرس بالسيستم' },
           { status: 400 }
         );
       }
       if (requestedMimiUsername.length > 50) {
         return NextResponse.json(
-          { success: false, error: 'اسم المستخدم في نظام MAMI يجب ألا يتجاوز 50 حرفاً' },
+          { success: false, error: 'اسم المستخدم في السيستم يجب ألا يتجاوز 50 حرفاً' },
           { status: 400 }
         );
       }
@@ -492,7 +515,7 @@ export async function PUT(request: Request) {
       });
       if (!mamiCreate.ok || !mamiCreate.data?.success) {
         return NextResponse.json(
-          { success: false, error: mamiCreate.data?.error || 'فشل إضافة المدرس في نظام MAMI' },
+          { success: false, error: mamiCreate.data?.error || 'فشل إضافة المدرس في السيستم' },
           { status: mamiCreate.status >= 400 ? mamiCreate.status : 400 }
         );
       }
@@ -664,9 +687,26 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { searchParams } = new URL(request.url);
     const instructorId = searchParams.get('id');
+    const mamiUsername = searchParams.get('mamiUsername');
+
+    if (mamiUsername) {
+      const mamiDel = await callMamiApi({
+        action: 'deleteUser',
+        username: mamiUsername.trim()
+      });
+      if (!mamiDel.ok || !mamiDel.data?.success) {
+        return NextResponse.json(
+          { success: false, error: mamiDel.data?.error || 'فشل حذف الحساب من السيستم' },
+          { status: mamiDel.status >= 400 ? mamiDel.status : 400 }
+        );
+      }
+      return NextResponse.json({ success: true, message: 'تم حذف الحساب من السيستم بنجاح' });
+    }
 
     if (!instructorId) {
       return NextResponse.json(

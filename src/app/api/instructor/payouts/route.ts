@@ -1,11 +1,15 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
+  const { user: authUser, errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR']);
+  if (errorResponse) return errorResponse;
   try {
     const payouts = await prisma.payout.findMany({
+      where: authUser!.role === 'ADMIN' ? undefined : { instructorId: authUser!.id },
       include: {
         instructor: true
       },
@@ -33,8 +37,12 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const { user: authUser, errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR']);
+  if (errorResponse) return errorResponse;
   try {
-    const { instructorId, amount, method, account } = await request.json();
+    const body = await request.json();
+    const { instructorId: rawInstructorId, amount, method, account } = body;
+    const instructorId = authUser!.role === 'ADMIN' ? (rawInstructorId || authUser!.id) : authUser!.id;
 
     if (!instructorId || !amount) {
       return NextResponse.json(
@@ -78,6 +86,8 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
+  const { errorResponse } = await requireRole(['ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
     const { id, status } = await request.json();
 

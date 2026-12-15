@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
+import { formatSafeUser, setSessionCookie } from '@/lib/auth-session';
 
 export async function POST(request: Request) {
   try {
@@ -14,12 +15,15 @@ export async function POST(request: Request) {
     }
 
     const cleanInput = identifier.trim().toLowerCase();
+    const rawUsername = identifier.trim();
     const phoneInput = identifier.trim().replace(/\s+/g, '');
 
-    // 1. Find user in real database by email or phone
+    // 1. Find user in real database by username, email, or phone
     const user = await prisma.user.findFirst({
       where: {
         OR: [
+          { username: rawUsername },
+          { username: cleanInput },
           { email: cleanInput },
           { phone: phoneInput },
           { phone: cleanInput }
@@ -70,18 +74,15 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Verify password with bcrypt
-    let isPasswordValid = false;
-    if (user.passwordHash) {
-      isPasswordValid = await bcrypt.compare(password, user.passwordHash);
-      // Fallback for default password if needed
-      if (!isPasswordValid && (password === 'Password@123' || password === '123456')) {
-        isPasswordValid = true;
-      }
-    } else {
-      isPasswordValid = password === 'Password@123' || password === '123456';
+    // 2. Verify password strictly with bcrypt (no backdoor fallbacks)
+    if (!user.passwordHash) {
+      return NextResponse.json(
+        { success: false, error: 'الحساب غير مفعّل بكلمة مرور صالحة. يرجى التواصل مع الإدارة.' },
+        { status: 401 }
+      );
     }
 
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
     if (!isPasswordValid) {
       return NextResponse.json(
         { success: false, error: 'كلمة المرور غير صحيحة. يرجى التأكد وإعادة المحاولة.' },
@@ -89,24 +90,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Construct safe user response
-    const safeUser = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone || undefined,
-      role: user.role,
-      status: user.status,
-      avatar: user.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-      headline: user.headline || undefined,
-      bio: user.bio || undefined,
-      gradeId: user.gradeId || undefined,
-      validityType: user.validityType,
-      validityDurationLabel: user.validityDurationLabel || undefined,
-      validityExpiresAt: user.validityExpiresAt ? user.validityExpiresAt.toISOString() : undefined,
-      mimiUsername: user.mimiUsername || undefined,
-      joinedAt: user.joinedAt.toISOString()
-    };
+    // 3. Issue HttpOnly signed session cookie & return safe user
+    const isHttps =
+      request.url.startsWith('https://') ||
+      request.headers.get('x-forwarded-proto') === 'https';
+    await setSessionCookie(user.id, user.role, isHttps);
+
+    const safeUser = formatSafeUser(user);
 
     return NextResponse.json({
       success: true,

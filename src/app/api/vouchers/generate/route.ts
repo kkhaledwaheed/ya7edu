@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 function generateRandomCode(prefix = 'YA7'): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -13,15 +14,19 @@ function generateRandomCode(prefix = 'YA7'): string {
 }
 
 export async function POST(request: Request) {
+  const { user: authUser, errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR']);
+  if (errorResponse) return errorResponse;
   try {
+    const body = await request.json();
     const {
-      instructorId,
+      instructorId: rawInstructorId,
       subjectId,
       gradeId = 'grade_sec_3',
       duration = '1_MONTH',
       count = 10,
       priceLabel = '180 ج.م'
-    } = await request.json();
+    } = body;
+    const instructorId = authUser!.role === 'ADMIN' ? rawInstructorId : authUser!.id;
 
     if (!instructorId || !subjectId) {
       return NextResponse.json(

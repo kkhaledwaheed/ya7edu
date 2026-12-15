@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export async function POST(request: Request) {
+  const { user: authUser, errorResponse } = await requireRole(['STUDENT', 'ADMIN']);
+  if (errorResponse) return errorResponse;
   try {
-    const { examId, studentId, studentName, answers, totalScore, maxScore, scorePercent, passed, isUnlocked } = await request.json();
+    const body = await request.json();
+    const { examId, studentId: rawStudentId, studentName, answers, totalScore, maxScore, scorePercent, passed, isUnlocked } = body;
+    const studentId = authUser!.role === 'ADMIN' ? (rawStudentId || authUser!.id) : authUser!.id;
 
     const attempt = await prisma.studentExamAttempt.upsert({
       where: {

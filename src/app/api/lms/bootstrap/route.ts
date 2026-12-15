@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { getAuthenticatedUser } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -7,6 +8,10 @@ export const fetchCache = 'force-no-store';
 
 export async function GET() {
   try {
+    const authUser = await getAuthenticatedUser();
+    const isAdmin = authUser?.role === 'ADMIN';
+    const isInstructor = authUser?.role === 'INSTRUCTOR';
+
     // 1. Fetch grades and subjects
     const grades = await prisma.academicGrade.findMany({
       include: {
@@ -132,48 +137,57 @@ export async function GET() {
       take: 50
     });
 
-    // Format safe users list
-    const safeUsers = users.map(u => {
-      let assignedGradeIds: string[] | undefined = undefined;
-      let assignedSubjectIds: string[] | undefined = undefined;
-      try {
-        if (u.assignedGradeIdsJson) assignedGradeIds = JSON.parse(u.assignedGradeIdsJson);
-      } catch {}
-      try {
-        if (u.assignedSubjectIdsJson) assignedSubjectIds = JSON.parse(u.assignedSubjectIdsJson);
-      } catch {}
+    // Format safe users list (strictly role-scoped so guest/student never receives PII)
+    const safeUsers = users
+      .filter(u => {
+        if (isAdmin) return true;
+        if (isInstructor) return u.role === 'INSTRUCTOR' || u.role === 'STUDENT' || u.id === authUser?.id;
+        return u.role === 'INSTRUCTOR' || u.id === authUser?.id;
+      })
+      .map(u => {
+        let assignedGradeIds: string[] | undefined = undefined;
+        let assignedSubjectIds: string[] | undefined = undefined;
+        try {
+          if (u.assignedGradeIdsJson) assignedGradeIds = JSON.parse(u.assignedGradeIdsJson);
+        } catch {}
+        try {
+          if (u.assignedSubjectIdsJson) assignedSubjectIds = JSON.parse(u.assignedSubjectIdsJson);
+        } catch {}
 
-      if (u.role === 'INSTRUCTOR') {
-        if (!assignedGradeIds || assignedGradeIds.length === 0) {
-          const derivedGrades = Array.from(new Set(u.authoredContents.map(c => c.gradeId).filter(Boolean)));
-          assignedGradeIds = derivedGrades.length > 0 ? derivedGrades : u.gradeId ? [u.gradeId] : ['grade_sec_3'];
+        if (u.role === 'INSTRUCTOR') {
+          if (!assignedGradeIds || assignedGradeIds.length === 0) {
+            const derivedGrades = Array.from(new Set(u.authoredContents.map(c => c.gradeId).filter(Boolean)));
+            assignedGradeIds = derivedGrades.length > 0 ? derivedGrades : u.gradeId ? [u.gradeId] : ['grade_sec_3'];
+          }
+          if (!assignedSubjectIds || assignedSubjectIds.length === 0) {
+            const derivedSubjects = Array.from(new Set(u.authoredContents.map(c => c.subjectId).filter(Boolean)));
+            if (derivedSubjects.length > 0) assignedSubjectIds = derivedSubjects;
+          }
         }
-        if (!assignedSubjectIds || assignedSubjectIds.length === 0) {
-          const derivedSubjects = Array.from(new Set(u.authoredContents.map(c => c.subjectId).filter(Boolean)));
-          if (derivedSubjects.length > 0) assignedSubjectIds = derivedSubjects;
-        }
-      }
 
-      return {
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        phone: u.phone || undefined,
-        role: u.role as any,
-        status: u.status as any,
-        avatar: u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
-        headline: u.headline || undefined,
-        bio: u.bio || undefined,
-        gradeId: (u.gradeId || undefined) as any,
-        assignedGradeIds: assignedGradeIds as any,
-        assignedSubjectIds,
-        validityType: u.validityType as any,
-        validityDurationLabel: u.validityDurationLabel || undefined,
-        validityExpiresAt: u.validityExpiresAt ? u.validityExpiresAt.toISOString() : undefined,
-        mimiUsername: u.mimiUsername || undefined,
-        joinedAt: u.joinedAt.toISOString()
-      };
-    });
+        const canSeeContact = isAdmin || u.id === authUser?.id;
+
+        return {
+          id: u.id,
+          name: u.name,
+          email: canSeeContact ? u.email : '',
+          username: canSeeContact ? (u.username || undefined) : undefined,
+          phone: canSeeContact ? (u.phone || undefined) : undefined,
+          role: u.role as any,
+          status: u.status as any,
+          avatar: u.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+          headline: u.headline || undefined,
+          bio: u.bio || undefined,
+          gradeId: (u.gradeId || undefined) as any,
+          assignedGradeIds: assignedGradeIds as any,
+          assignedSubjectIds,
+          validityType: canSeeContact ? (u.validityType as any) : undefined,
+          validityDurationLabel: canSeeContact ? (u.validityDurationLabel || undefined) : undefined,
+          validityExpiresAt: canSeeContact && u.validityExpiresAt ? u.validityExpiresAt.toISOString() : undefined,
+          mimiUsername: isAdmin ? (u.mimiUsername || undefined) : undefined,
+          joinedAt: u.joinedAt.toISOString()
+        };
+      });
 
     // Format formatted instructor contents
     const formattedContents = instructorContents.map(c => ({
@@ -334,9 +348,20 @@ export async function GET() {
       })),
       users: safeUsers,
       instructorContents: formattedContents,
-      vouchers: formattedVouchers,
+      vouchers: isAdmin
+        ? formattedVouchers
+        : isInstructor
+          ? formattedVouchers.filter(v => v.instructorId === authUser?.id)
+          : [],
       instructorExams: formattedExams,
-      subscriptions: subscriptions.map(s => ({
+      subscriptions: subscriptions
+        .filter(s => {
+          if (isAdmin) return true;
+          if (isInstructor) return s.instructorId === authUser?.id;
+          if (authUser) return s.studentId === authUser.id;
+          return false;
+        })
+        .map(s => ({
         id: s.id,
         studentId: s.studentId,
         instructorId: s.instructorId,
@@ -387,17 +412,19 @@ export async function GET() {
           }))
         }))
       })),
-      payoutRequests: payouts.map(p => ({
-        id: p.id,
-        instructorId: p.instructorId,
-        instructorName: p.instructor?.name || 'المعلم',
-        instructorAvatar: p.instructor?.avatar || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
-        amount: p.amount,
-        status: p.status as any,
-        requestedAt: p.requestedAt.toISOString(),
-        payoutMethod: p.payoutMethod,
-        accountDetails: p.accountDetails || undefined
-      })),
+      payoutRequests: payouts
+        .filter(p => (isAdmin ? true : isInstructor ? p.instructorId === authUser?.id : false))
+        .map(p => ({
+          id: p.id,
+          instructorId: p.instructorId,
+          instructorName: p.instructor?.name || 'المعلم',
+          instructorAvatar: p.instructor?.avatar || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+          amount: p.amount,
+          status: p.status as any,
+          requestedAt: p.requestedAt.toISOString(),
+          payoutMethod: p.payoutMethod,
+          accountDetails: p.accountDetails || undefined
+        })),
       platformConfig: {
         commissionRate: systemConfig.platformCommissionRate,
         minPayoutThreshold: systemConfig.payoutMinimumThreshold,
@@ -405,40 +432,48 @@ export async function GET() {
         bannerEnabled: Boolean(systemConfig.bannerEnabled),
         maintenanceMode: Boolean(systemConfig.isMaintenanceMode)
       },
-      studentExamAttempts: attempts.map(a => {
-        let parsedAnswers: Record<string, number> = {};
-        try {
-          if (a.answers) parsedAnswers = JSON.parse(a.answers);
-        } catch {}
-        return {
-          id: a.id,
-          examId: a.examId,
-          studentId: a.studentId,
-          studentName: a.student?.name || a.studentName || 'طالب',
-          startedAt: a.startedAt.toISOString(),
-          submittedAt: a.submittedAt ? a.submittedAt.toISOString() : undefined,
-          answers: parsedAnswers,
-          totalScore: a.totalScore,
-          maxScore: a.maxScore,
-          scorePercent: a.scorePercent,
-          passed: a.passed,
-          isUnlocked: a.isUnlocked
-        };
-      }),
-      auditLogs: auditLogs.map(log => {
-        let meta: any = {};
-        try {
-          if (log.metadata) meta = JSON.parse(log.metadata);
-        } catch {}
-        return {
-          id: log.id,
-          actorName: meta.actorName || log.user?.name || 'إدارة المنصة',
-          actorRole: meta.actorRole || log.user?.role || 'ADMIN',
-          action: log.action,
-          details: meta.details || log.entityType,
-          timestamp: log.createdAt.toISOString()
-        };
-      })
+      studentExamAttempts: attempts
+        .filter(a => {
+          if (isAdmin || isInstructor) return true;
+          if (authUser) return a.studentId === authUser.id;
+          return false;
+        })
+        .map(a => {
+          let parsedAnswers: Record<string, number> = {};
+          try {
+            if (a.answers) parsedAnswers = JSON.parse(a.answers);
+          } catch {}
+          return {
+            id: a.id,
+            examId: a.examId,
+            studentId: a.studentId,
+            studentName: a.student?.name || a.studentName || 'طالب',
+            startedAt: a.startedAt.toISOString(),
+            submittedAt: a.submittedAt ? a.submittedAt.toISOString() : undefined,
+            answers: parsedAnswers,
+            totalScore: a.totalScore,
+            maxScore: a.maxScore,
+            scorePercent: a.scorePercent,
+            passed: a.passed,
+            isUnlocked: a.isUnlocked
+          };
+        }),
+      auditLogs: isAdmin
+        ? auditLogs.map(log => {
+            let meta: any = {};
+            try {
+              if (log.metadata) meta = JSON.parse(log.metadata);
+            } catch {}
+            return {
+              id: log.id,
+              actorName: meta.actorName || log.user?.name || 'إدارة المنصة',
+              actorRole: meta.actorRole || log.user?.role || 'ADMIN',
+              action: log.action,
+              details: meta.details || log.entityType,
+              timestamp: log.createdAt.toISOString()
+            };
+          })
+        : []
     }, {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'

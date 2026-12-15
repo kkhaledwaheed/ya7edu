@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { requireRole } from '@/lib/auth-session';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
+  const { user: authUser, errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR']);
+  if (errorResponse) return errorResponse;
   try {
     const body = await request.json();
-    console.log('--> /api/instructor/content called with action:', body?.action);
     const { action } = body;
 
     // -------------------------------------------------------------
@@ -32,6 +34,13 @@ export async function POST(request: Request) {
         return NextResponse.json(
           { success: false, error: 'محتوى المدرس غير موجود في قاعدة البيانات' },
           { status: 404 }
+        );
+      }
+
+      if (authUser!.role !== 'ADMIN' && content.instructorId !== authUser!.id) {
+        return NextResponse.json(
+          { success: false, error: 'غير مصرح لك بتعديل محتوى مدرس آخر' },
+          { status: 403 }
         );
       }
 

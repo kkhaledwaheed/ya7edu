@@ -20,7 +20,36 @@ export function RoleGuard({ allowedRoles, children }: RoleGuardProps) {
     setMounted(true);
   }, []);
 
-  if (!mounted || !isHydrated) return <>{children}</>;
+  const isGuest = !currentUser || currentUser.id === 'guest' || !currentUser.email;
+
+  useEffect(() => {
+    if (mounted && isHydrated && isGuest) {
+      router.replace('/login');
+    }
+  }, [mounted, isHydrated, isGuest, router]);
+
+  if (!mounted || !isHydrated) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center font-sans">
+        <div className="w-10 h-10 rounded-full border-4 border-blue-600 border-t-transparent animate-spin mb-3" />
+        <p className="text-xs font-semibold text-slate-500">جاري التحقق من صلاحية الجلسة...</p>
+      </div>
+    );
+  }
+
+  if (isGuest) {
+    return (
+      <div className="min-h-[60vh] flex flex-col items-center justify-center p-6 text-center font-sans">
+        <p className="text-sm font-bold text-slate-700 mb-3">يجب تسجيل الدخول أولاً للمتابعة</p>
+        <button
+          onClick={() => router.replace('/login')}
+          className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md transition"
+        >
+          الانتقال إلى تسجيل الدخول
+        </button>
+      </div>
+    );
+  }
 
   const isSubscriptionExpired =
     currentUser.role === 'INSTRUCTOR' &&

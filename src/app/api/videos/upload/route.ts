@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Readable } from 'stream';
+import { requireRole } from '@/lib/auth-session';
 import {
   isYouTubeConfigured,
   uploadVideoToYouTube,
@@ -12,6 +13,8 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 export async function POST(req: NextRequest) {
+  const { errorResponse } = await requireRole(['ADMIN', 'INSTRUCTOR']);
+  if (errorResponse) return errorResponse;
   try {
     const contentType = req.headers.get('content-type') || '';
     let file: File | null = null;

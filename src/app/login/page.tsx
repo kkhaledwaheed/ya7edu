@@ -299,13 +299,13 @@ export default function LoginPage() {
                 <div>
                   <h3 className="text-xl font-bold text-slate-900 mb-1">تسجيل الدخول للمنظومة</h3>
                   <p className="text-xs text-slate-500">
-                    أدخل رقم الهاتف أو البريد الإلكتروني وكلمة المرور للدخول المباشر.
+                    أدخل اسم المستخدم أو رقم الهاتف أو البريد الإلكتروني وكلمة المرور للدخول المباشر.
                   </p>
                 </div>
 
                 <div>
                   <label className="text-slate-700 font-semibold block mb-1">
-                    رقم الهاتف أو البريد الإلكتروني
+                    اسم المستخدم أو رقم الهاتف أو البريد الإلكتروني
                   </label>
                   <div className="relative">
                     <input
@@ -313,7 +313,7 @@ export default function LoginPage() {
                       required
                       value={identifier}
                       onChange={e => setIdentifier(e.target.value)}
-                      placeholder="مثال: 01012345678 أو email@example.com"
+                      placeholder="مثال: admin أو 01012345678 أو email@example.com"
                       className="w-full pl-3 pr-10 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 font-sans"
                     />
                     <Phone className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
