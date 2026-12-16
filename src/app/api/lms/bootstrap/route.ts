@@ -194,8 +194,10 @@ export async function GET() {
         };
       });
 
-    // Format formatted instructor contents
-    const formattedContents = instructorContents.map(c => ({
+    // Format formatted instructor contents (instructors only receive their own contents)
+    const formattedContents = instructorContents
+      .filter(c => (isInstructor ? c.instructorId === authUser!.id : true))
+      .map(c => ({
       id: c.id,
       instructorId: c.instructorId,
       instructorName: c.instructor?.name || c.instructorName || 'مدرس المادة',

@@ -168,6 +168,8 @@ interface LMSContextType {
   getInstructorContent: (instructorId: string, subjectId: string) => InstructorContent | undefined;
   toggleLessonProgress: (contentId: string, lessonId: string) => void;
   addChapter: (contentId: string, titleEn: string, titleAr: string) => void;
+  updateChapter: (contentId: string, chapterId: string, titleAr: string, titleEn?: string) => Promise<boolean>;
+  deleteChapter: (contentId: string, chapterId: string) => Promise<boolean>;
   addLessonToChapter: (contentId: string, chapterId: string, lesson: Partial<LessonVideo>) => void;
   deleteLessonFromChapter: (contentId: string, chapterId: string, lessonId: string) => void;
   addBookletItem: (contentId: string, item: Partial<BookletItem>) => void;
@@ -1197,6 +1199,78 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const updateChapter = async (
+    contentId: string,
+    chapterId: string,
+    titleAr: string,
+    titleEn?: string
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/instructor/content', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_CHAPTER',
+          chapterId,
+          titleAr,
+          titleEn: titleEn || titleAr
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data?.error || 'فشل تعديل اسم الباب');
+        return false;
+      }
+      setInstructorContents(prev =>
+        prev.map(c =>
+          c.id === contentId
+            ? {
+                ...c,
+                chapters: c.chapters.map(ch =>
+                  ch.id === chapterId
+                    ? { ...ch, titleAr: data.chapter.titleAr, titleEn: data.chapter.titleEn }
+                    : ch
+                )
+              }
+            : c
+        )
+      );
+      return true;
+    } catch {
+      alert('تعذر الاتصال بالخادم لتعديل الباب');
+      return false;
+    }
+  };
+
+  const deleteChapter = async (contentId: string, chapterId: string): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/instructor/content', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'DELETE_CHAPTER',
+          chapterId
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data?.error || 'فشل حذف الباب');
+        return false;
+      }
+      setInstructorContents(prev =>
+        prev.map(c =>
+          c.id === contentId
+            ? { ...c, chapters: c.chapters.filter(ch => ch.id !== chapterId) }
+            : c
+        )
+      );
+      return true;
+    } catch {
+      alert('تعذر الاتصال بالخادم لحذف الباب');
+      return false;
+    }
+  };
+
   const addBookletItem = async (contentId: string, itemData: Partial<BookletItem>) => {
     const tempId = `bk_${Date.now()}`;
     const newItem: BookletItem = {
@@ -1843,6 +1917,8 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         getInstructorContent,
         toggleLessonProgress,
         addChapter,
+        updateChapter,
+        deleteChapter,
         addLessonToChapter,
         deleteLessonFromChapter,
         addBookletItem,

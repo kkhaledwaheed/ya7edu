@@ -27,7 +27,8 @@ import {
   BrainCircuit,
   FileUp,
   Download,
-  Radio
+  Radio,
+  Pencil
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { InstructorSubscriptionCard } from '@/components/instructor/instructor-subscription-card';
@@ -58,6 +59,8 @@ export default function InstructorStudioPage() {
     currentUser,
     instructorContents,
     addChapter,
+    updateChapter,
+    deleteChapter,
     addLessonToChapter,
     deleteLessonFromChapter,
     addBookletItem,
@@ -68,7 +71,16 @@ export default function InstructorStudioPage() {
   } = useLMS();
 
   const [activeTab, setActiveTab] = useState<'chapters' | 'booklets' | 'revisions' | 'lives'>('chapters');
-  const currentContent = instructorContents.find(c => c.instructorId === currentUser?.id) || instructorContents[0];
+  const myContents = instructorContents.filter(c =>
+    currentUser?.role === 'ADMIN' ? true : c.instructorId === currentUser?.id
+  );
+  const [selectedContentId, setSelectedContentId] = useState<string>('');
+  const currentContent = myContents.find(c => c.id === selectedContentId) || myContents[0];
+
+  // Chapter Edit State
+  const [editingChapId, setEditingChapId] = useState<string | null>(null);
+  const [editingChapTitle, setEditingChapTitle] = useState('');
+  const [isUpdatingChapter, setIsUpdatingChapter] = useState(false);
 
   // Live Sessions (Google Meet) state
   const [liveTitle, setLiveTitle] = useState('');
@@ -690,6 +702,30 @@ export default function InstructorStudioPage() {
       {/* بطاقة مدة الاشتراك وتجديد الواتساب للمعلم */}
       <InstructorSubscriptionCard instructor={currentUser} />
 
+      {/* اختيار المادة في حال كان للمعلم أكثر من مادة */}
+      {myContents.length > 1 && (
+        <div className="p-4 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <span className="font-bold text-slate-700">اختر المادة الدراسية التي تدير أبوابها الآن:</span>
+          <select
+            value={currentContent?.id || ''}
+            onChange={e => setSelectedContentId(e.target.value)}
+            className="bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-slate-900 font-bold focus:outline-none focus:border-blue-500"
+          >
+            {myContents.map(c => (
+              <option key={c.id} value={c.id}>
+                {c.subjectName} — {c.chapters.length} أبواب
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {!currentContent && (
+        <div className="p-8 rounded-3xl bg-amber-50 border border-amber-200 text-center text-xs text-amber-900 font-bold">
+          لم يتم ربط أي مادة دراسية بحسابك حتى الآن. يرجى التواصل مع إدارة المنصة لتعيين المواد الخاصة بك.
+        </div>
+      )}
+
       {/* 4 تبويبات إدارة المحتوى للمدرس */}
       <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold">
         <button
@@ -758,7 +794,7 @@ export default function InstructorStudioPage() {
 
               <button
                 type="submit"
-                disabled={isSavingChapter}
+                disabled={isSavingChapter || !currentContent}
                 className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-xs shadow-md transition flex items-center justify-center gap-1.5 disabled:opacity-50"
               >
                 {isSavingChapter ? (
@@ -774,6 +810,102 @@ export default function InstructorStudioPage() {
                 )}
               </button>
             </form>
+
+            {/* قائمة الأبواب الخاصة بالمدرس فقط مع إمكانية التعديل والحذف */}
+            {currentContent && currentContent.chapters.length > 0 && (
+              <div className="pt-4 border-t border-slate-100 space-y-2.5">
+                <h4 className="text-xs font-extrabold text-slate-700">
+                  أبوابك المسجلة ({currentContent.chapters.length}):
+                </h4>
+                <div className="space-y-2">
+                  {currentContent.chapters.map((chap, idx) => (
+                    <div
+                      key={chap.id}
+                      className="p-3 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                    >
+                      {editingChapId === chap.id ? (
+                        <div className="flex-1 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={editingChapTitle}
+                            onChange={e => setEditingChapTitle(e.target.value)}
+                            className="flex-1 bg-white border border-blue-400 rounded-xl px-3 py-1.5 text-slate-900 focus:outline-none"
+                            placeholder="الاسم الجديد للباب..."
+                          />
+                          <button
+                            type="button"
+                            disabled={isUpdatingChapter || !editingChapTitle.trim()}
+                            onClick={async () => {
+                              setIsUpdatingChapter(true);
+                              const ok = await updateChapter(currentContent.id, chap.id, editingChapTitle.trim());
+                              setIsUpdatingChapter(false);
+                              if (ok) {
+                                setEditingChapId(null);
+                                setEditingChapTitle('');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold disabled:opacity-50"
+                          >
+                            {isUpdatingChapter ? 'جاري الحفظ...' : 'حفظ'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingChapId(null);
+                              setEditingChapTitle('');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold"
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-blue-100 text-blue-700 font-mono font-bold flex items-center justify-center shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div>
+                              <span className="font-bold text-slate-900">{chap.titleAr}</span>
+                              <span className="text-[11px] text-slate-500 mr-2">
+                                ({chap.lessons.length} محاضرة)
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingChapId(chap.id);
+                                setEditingChapTitle(chap.titleAr);
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 hover:border-blue-400 text-blue-700 font-bold inline-flex items-center gap-1 transition"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>تعديل</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!confirm(`هل أنت متأكد من حذف الباب "${chap.titleAr}" وجميع محاضراته؟`)) return;
+                                const ok = await deleteChapter(currentContent.id, chap.id);
+                                if (ok && selectedChapId === chap.id) {
+                                  setSelectedChapId('');
+                                }
+                              }}
+                              className="px-2.5 py-1.5 rounded-xl bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 font-bold inline-flex items-center gap-1 transition"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>حذف</span>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* إضافة محاضرة فيديو داخل الباب المختار */}

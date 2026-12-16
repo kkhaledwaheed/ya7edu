@@ -322,10 +322,64 @@ export async function POST(request: Request) {
         return NextResponse.json({ success: false, error: 'معرّف الباب مطلوب' }, { status: 400 });
       }
 
+      const existingChapter = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: { content: { select: { instructorId: true } } }
+      });
+
+      if (!existingChapter) {
+        return NextResponse.json({ success: false, error: 'الباب غير موجود' }, { status: 404 });
+      }
+
+      if (authUser!.role !== 'ADMIN' && existingChapter.content.instructorId !== authUser!.id) {
+        return NextResponse.json({ success: false, error: 'غير مصرح لك بحذف باب يخص معلماً آخر' }, { status: 403 });
+      }
+
       await prisma.lessonVideo.deleteMany({ where: { chapterId } });
       await prisma.chapter.delete({ where: { id: chapterId } });
 
       return NextResponse.json({ success: true, message: 'تم حذف الباب الدراسي بنجاح من قاعدة البيانات' });
+    }
+
+    // -------------------------------------------------------------
+    // 8b. UPDATE CHAPTER
+    // -------------------------------------------------------------
+    if (action === 'UPDATE_CHAPTER') {
+      const { chapterId, titleAr, titleEn } = body;
+      if (!chapterId || !titleAr || !String(titleAr).trim()) {
+        return NextResponse.json({ success: false, error: 'معرّف الباب والاسم الجديد مطلوبان' }, { status: 400 });
+      }
+
+      const existingChapter = await prisma.chapter.findUnique({
+        where: { id: chapterId },
+        include: { content: { select: { instructorId: true } } }
+      });
+
+      if (!existingChapter) {
+        return NextResponse.json({ success: false, error: 'الباب غير موجود' }, { status: 404 });
+      }
+
+      if (authUser!.role !== 'ADMIN' && existingChapter.content.instructorId !== authUser!.id) {
+        return NextResponse.json({ success: false, error: 'غير مصرح لك بتعديل باب يخص معلماً آخر' }, { status: 403 });
+      }
+
+      const updatedChapter = await prisma.chapter.update({
+        where: { id: chapterId },
+        data: {
+          titleAr: String(titleAr).trim(),
+          titleEn: titleEn && String(titleEn).trim() ? String(titleEn).trim() : String(titleAr).trim()
+        }
+      });
+
+      return NextResponse.json({
+        success: true,
+        chapter: {
+          id: updatedChapter.id,
+          chapterNumber: updatedChapter.chapterNumber,
+          titleAr: updatedChapter.titleAr,
+          titleEn: updatedChapter.titleEn
+        }
+      });
     }
 
     // -------------------------------------------------------------
