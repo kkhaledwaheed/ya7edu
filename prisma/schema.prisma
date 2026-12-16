@@ -96,6 +96,7 @@ model User {
   transactions          Transaction[]
   payouts               Payout[]
   auditLogs             AuditLog[]
+  liveSessions          LiveSession[]        @relation("InstructorLiveSessions")
 
   @@index([role])
   @@index([status])
@@ -559,4 +560,25 @@ model SystemConfig {
   bannerEnabled          Boolean  @default(true)
   isMaintenanceMode      Boolean  @default(false)
   updatedAt              DateTime @updatedAt
+}
+
+model LiveSession {
+  id              String   @id
+  instructorId    String
+  instructor      User     @relation("InstructorLiveSessions", fields: [instructorId], references: [id], onDelete: Cascade)
+  instructorName  String
+  subjectId       String
+  subjectName     String
+  gradeId         String
+  title           String
+  description     String?  @db.Text
+  meetUrl         String   @db.Text
+  scheduledAt     DateTime
+  durationMinutes Int      @default(60)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([instructorId])
+  @@index([subjectId])
+  @@index([scheduledAt])
 }

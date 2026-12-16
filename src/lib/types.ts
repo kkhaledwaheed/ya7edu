@@ -341,3 +341,18 @@ export interface PlatformConfig {
   bannerEnabled: boolean;
   maintenanceMode?: boolean;
 }
+
+export interface LiveSession {
+  id: string;
+  instructorId: string;
+  instructorName: string;
+  subjectId: string;
+  subjectName: string;
+  gradeId: AcademicGradeId;
+  title: string;
+  description?: string;
+  meetUrl: string;
+  scheduledAt: string;
+  durationMinutes: number;
+  createdAt: string;
+}

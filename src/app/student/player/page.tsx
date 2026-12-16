@@ -28,7 +28,8 @@ import {
   FileCheck2,
   Clock,
   ExternalLink,
-  ShieldCheck
+  ShieldCheck,
+  Radio
 } from 'lucide-react';
 import { SubscriptionModal } from '@/components/subscription/subscription-modal';
 import { ExamRunnerModal } from '@/components/exam/exam-runner-modal';
@@ -58,11 +59,13 @@ function PlayerContent() {
     getSubscription,
     toggleLessonProgress,
     instructorExams,
-    studentExamAttempts
+    studentExamAttempts,
+    liveSessions
   } = useLMS();
 
   const content = getInstructorContent(instructorId, subjectId) || getInstructorContent('inst_ahmed_samy', 'subj_g3_phys')!;
   const isSubscribed = isSubscribedToInstructor(content.instructorId, content.subjectId);
+  const teacherLives = liveSessions.filter(l => l.instructorId === content.instructorId);
   const activeSub = getSubscription(content.instructorId, content.subjectId);
 
   // Instructor's exams
@@ -78,8 +81,8 @@ function PlayerContent() {
   const activeChapter = content.chapters.find(c => c.lessons.some(l => l.id === activeLesson?.id)) || content.chapters[0];
   const activeFreeIndex = freeLessons.findIndex(l => l.id === activeLesson?.id);
 
-  // 5 Dedicated Content Tabs
-  const [activeTab, setActiveTab] = useState<'chapters' | 'booklets' | 'revisions' | 'ya7edu' | 'exams'>('chapters');
+  // 6 Dedicated Content Tabs
+  const [activeTab, setActiveTab] = useState<'chapters' | 'booklets' | 'revisions' | 'ya7edu' | 'exams' | 'lives'>('chapters');
 
   // Video state
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -410,6 +413,20 @@ function PlayerContent() {
           >
             <FileCheck2 className="w-4 h-4 text-rose-600" />
             <span>الامتحانات والاختبارات ({teacherExams.length})</span>
+          </button>
+
+          {/* Tab 6: Live Sessions (Google Meet) */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('lives')}
+            className={`py-4 text-xs font-bold uppercase tracking-wider flex items-center gap-2 border-b-2 shrink-0 transition ${
+              activeTab === 'lives'
+                ? 'border-rose-600 text-rose-600 font-extrabold'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Radio className="w-4 h-4 text-rose-600" />
+            <span>اللايفات ({teacherLives.length})</span>
           </button>
         </div>
 
@@ -986,6 +1003,114 @@ function PlayerContent() {
                             </button>
                           )}
                         </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 6: LIVE SESSIONS (GOOGLE MEET) */}
+          {activeTab === 'lives' && (
+            <div className="space-y-6 max-w-4xl">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <Radio className="w-5 h-5 text-rose-600" />
+                  <span>بثوث اللايف المباشرة (Google Meet)</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  مواعيد البث المباشر المجدولة مع {content.instructorName}. يصل تنبيه للطلاب المشتركين قبل موعد اللايف بـ 10 دقائق.
+                </p>
+              </div>
+
+              {teacherLives.length === 0 ? (
+                <div className="p-10 rounded-3xl bg-white border border-slate-200 text-center space-y-2 shadow-2xs">
+                  <Radio className="w-10 h-10 text-slate-300 mx-auto" />
+                  <p className="text-sm font-bold text-slate-700">لا توجد لايفات مجدولة حالياً</p>
+                  <p className="text-xs text-slate-500">سيصلك إشعار فور قيام المعلم بإضافة موعد لايف جديد.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {teacherLives.map(live => {
+                    const startMs = new Date(live.scheduledAt).getTime();
+                    const endMs = startMs + live.durationMinutes * 60000;
+                    const now = Date.now();
+                    const diffMin = Math.round((startMs - now) / 60000);
+                    const isLiveNow = now >= startMs && now <= endMs;
+                    const isStartingSoon = diffMin > 0 && diffMin <= 10;
+                    const isEnded = now > endMs;
+
+                    return (
+                      <div
+                        key={live.id}
+                        className={`p-5 rounded-3xl bg-white border shadow-2xs flex flex-col justify-between space-y-4 ${
+                          isLiveNow || isStartingSoon ? 'border-rose-300 ring-1 ring-rose-200' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
+                                isLiveNow
+                                  ? 'bg-rose-600 text-white animate-pulse'
+                                  : isStartingSoon
+                                  ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                  : isEnded
+                                  ? 'bg-slate-100 text-slate-500'
+                                  : 'bg-blue-50 text-blue-700 border border-blue-200'
+                              }`}
+                            >
+                              {isLiveNow
+                                ? 'مباشر الآن 🔴'
+                                : isStartingSoon
+                                ? `يبدأ خلال ${diffMin} دقائق 🔔`
+                                : isEnded
+                                ? 'انتهى'
+                                : 'قادم ومجدول'}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {live.durationMinutes} دقيقة
+                            </span>
+                          </div>
+
+                          <h4 className="text-sm font-extrabold text-slate-900">{live.title}</h4>
+
+                          <p className="text-xs text-slate-600 flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span className="font-mono">
+                              {new Date(live.scheduledAt).toLocaleString('ar-EG', {
+                                dateStyle: 'medium',
+                                timeStyle: 'short'
+                              })}
+                            </span>
+                          </p>
+
+                          {live.description && (
+                            <p className="text-xs text-slate-500 leading-relaxed">{live.description}</p>
+                          )}
+                        </div>
+
+                        {isSubscribed && live.meetUrl ? (
+                          <a
+                            href={live.meetUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            <span>دخول اللايف (Google Meet)</span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSubModalOpen(true)}
+                            className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white font-bold text-xs flex items-center justify-center gap-2 transition"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>اشترك مع المعلم لحضور اللايف</span>
+                          </button>
+                        )}
                       </div>
                     );
                   })}

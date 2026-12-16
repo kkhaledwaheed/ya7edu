@@ -26,7 +26,8 @@ import {
   HelpCircle,
   BrainCircuit,
   FileUp,
-  Download
+  Download,
+  Radio
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { InstructorSubscriptionCard } from '@/components/instructor/instructor-subscription-card';
@@ -60,11 +61,26 @@ export default function InstructorStudioPage() {
     addLessonToChapter,
     deleteLessonFromChapter,
     addBookletItem,
-    deleteBookletItem
+    deleteBookletItem,
+    liveSessions,
+    addLiveSession,
+    deleteLiveSession
   } = useLMS();
 
-  const [activeTab, setActiveTab] = useState<'chapters' | 'booklets' | 'revisions'>('chapters');
+  const [activeTab, setActiveTab] = useState<'chapters' | 'booklets' | 'revisions' | 'lives'>('chapters');
   const currentContent = instructorContents.find(c => c.instructorId === currentUser?.id) || instructorContents[0];
+
+  // Live Sessions (Google Meet) state
+  const [liveTitle, setLiveTitle] = useState('');
+  const [liveMeetUrl, setLiveMeetUrl] = useState('');
+  const [liveScheduledAt, setLiveScheduledAt] = useState('');
+  const [liveDuration, setLiveDuration] = useState(60);
+  const [liveDescription, setLiveDescription] = useState('');
+  const [isSavingLive, setIsSavingLive] = useState(false);
+
+  const myLives = liveSessions.filter(
+    l => l.instructorId === (currentUser?.id || currentContent?.instructorId)
+  );
 
   // Add Chapter Form State
   const [newChapTitleAr, setNewChapTitleAr] = useState('');
@@ -674,8 +690,8 @@ export default function InstructorStudioPage() {
       {/* بطاقة مدة الاشتراك وتجديد الواتساب للمعلم */}
       <InstructorSubscriptionCard instructor={currentUser} />
 
-      {/* 3 تبويبات إدارة المحتوى للمدرس */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold">
+      {/* 4 تبويبات إدارة المحتوى للمدرس */}
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 p-1.5 rounded-2xl bg-slate-100 border border-slate-200 text-xs font-bold">
         <button
           onClick={() => setActiveTab('chapters')}
           className={`py-3 rounded-xl flex items-center justify-center gap-2 transition ${
@@ -704,6 +720,16 @@ export default function InstructorStudioPage() {
         >
           <Calendar className="w-4 h-4" />
           <span>3. المراجعات (PDF وفيديو)</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('lives')}
+          className={`py-3 rounded-xl flex items-center justify-center gap-2 transition ${
+            activeTab === 'lives' ? 'bg-rose-600 text-white font-extrabold shadow-sm' : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Radio className="w-4 h-4" />
+          <span>4. اللايفات ({myLives.length})</span>
         </button>
       </div>
 
@@ -2023,6 +2049,210 @@ export default function InstructorStudioPage() {
                           className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================= */}
+      {/* TAB 4: LIVE SESSIONS (GOOGLE MEET) */}
+      {/* ========================================================= */}
+      {activeTab === 'lives' && (
+        <div className="space-y-6">
+          <div className="p-6 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+                  <Radio className="w-5 h-5 text-rose-600" />
+                  <span>جدولة بث مباشر جديد (Google Meet)</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-1">
+                  أضف رابط جلسة Google Meet وحدد وقت البداية. سيظهر اللايف في إشعارات طلابك المشتركين وداخل خانة «اللايفات»، مع إرسال تنبيه تلقائي قبل الموعد بـ 10 دقائق.
+                </p>
+              </div>
+              <a
+                href="https://meet.google.com/new"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>إنشاء رابط Google Meet الآن</span>
+              </a>
+            </div>
+
+            <form
+              onSubmit={async e => {
+                e.preventDefault();
+                if (!liveTitle.trim() || !liveMeetUrl.trim() || !liveScheduledAt) return;
+                setIsSavingLive(true);
+                const isoDate = new Date(liveScheduledAt).toISOString();
+                const res = await addLiveSession({
+                  subjectId: currentContent?.subjectId,
+                  gradeId: currentContent?.gradeId,
+                  title: liveTitle.trim(),
+                  description: liveDescription.trim() || undefined,
+                  meetUrl: liveMeetUrl.trim(),
+                  scheduledAt: isoDate,
+                  durationMinutes: liveDuration
+                });
+                setIsSavingLive(false);
+                if (!res.success) {
+                  alert(res.error || 'تعذر حفظ موعد اللايف');
+                  return;
+                }
+                setLiveTitle('');
+                setLiveMeetUrl('');
+                setLiveScheduledAt('');
+                setLiveDescription('');
+                confetti({ particleCount: 70, spread: 55, origin: { y: 0.65 } });
+              }}
+              className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs"
+            >
+              <div>
+                <label className="font-bold text-slate-700 block mb-1.5">عنوان اللايف *</label>
+                <input
+                  type="text"
+                  required
+                  value={liveTitle}
+                  onChange={e => setLiveTitle(e.target.value)}
+                  placeholder="مثال: مراجعة وحل مسائل الفصل الثاني مباشر"
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-slate-900 focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1.5">رابط Google Meet *</label>
+                <input
+                  type="url"
+                  required
+                  dir="ltr"
+                  value={liveMeetUrl}
+                  onChange={e => setLiveMeetUrl(e.target.value)}
+                  placeholder="https://meet.google.com/xxx-yyyy-zzz"
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-slate-900 font-mono text-left focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1.5">تاريخ ووقت البداية *</label>
+                <input
+                  type="datetime-local"
+                  required
+                  value={liveScheduledAt}
+                  onChange={e => setLiveScheduledAt(e.target.value)}
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-slate-900 font-mono focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div>
+                <label className="font-bold text-slate-700 block mb-1.5">المدة التقديرية (بالدقائق)</label>
+                <input
+                  type="number"
+                  min={15}
+                  max={300}
+                  value={liveDuration}
+                  onChange={e => setLiveDuration(Number(e.target.value) || 60)}
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-slate-900 font-mono focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="font-bold text-slate-700 block mb-1.5">ملاحظات للطلاب (اختياري)</label>
+                <input
+                  type="text"
+                  value={liveDescription}
+                  onChange={e => setLiveDescription(e.target.value)}
+                  placeholder="مثال: تجهيز الملزمة صفحة 14 قبل الدخول"
+                  className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-slate-900 focus:outline-none focus:border-rose-500"
+                />
+              </div>
+
+              <div className="md:col-span-2 flex justify-end">
+                <button
+                  type="submit"
+                  disabled={isSavingLive}
+                  className="px-6 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-bold text-xs flex items-center gap-2 shadow-md shadow-rose-500/20 transition cursor-pointer"
+                >
+                  <Radio className="w-4 h-4" />
+                  <span>{isSavingLive ? 'جاري النشر...' : 'نشر اللايف وإشعار الطلاب المشتركين'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* قائمة اللايفات المجدولة */}
+          <div className="p-6 rounded-3xl bg-white border border-slate-200 shadow-xs space-y-4">
+            <h3 className="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+              <Clock className="w-4 h-4 text-rose-600" />
+              <span>اللايفات المجدولة والمنشورة ({myLives.length})</span>
+            </h3>
+
+            {myLives.length === 0 ? (
+              <div className="p-8 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500">
+                لم تقم بإضافة أي لايفات بعد. أضف أول رابط Google Meet من النموذج أعلاه.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {myLives.map(live => {
+                  const startMs = new Date(live.scheduledAt).getTime();
+                  const isPast = startMs + live.durationMinutes * 60000 < Date.now();
+                  return (
+                    <div
+                      key={live.id}
+                      className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900">{live.title}</span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              isPast
+                                ? 'bg-slate-200 text-slate-600'
+                                : 'bg-rose-100 text-rose-700 border border-rose-200'
+                            }`}
+                          >
+                            {isPast ? 'منتهي' : 'مجدول للطلاب المشتركين'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          الموعد:{' '}
+                          <strong className="font-mono text-slate-800">
+                            {new Date(live.scheduledAt).toLocaleString('ar-EG', {
+                              dateStyle: 'medium',
+                              timeStyle: 'short'
+                            })}
+                          </strong>{' '}
+                          • المدة: {live.durationMinutes} دقيقة
+                        </p>
+                        {live.description && (
+                          <p className="text-xs text-slate-600">{live.description}</p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={live.meetUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>فتح Google Meet</span>
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => deleteLiveSession(live.id)}
+                          title="حذف اللايف"
+                          className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>

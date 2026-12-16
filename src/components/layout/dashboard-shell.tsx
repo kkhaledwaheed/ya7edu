@@ -28,7 +28,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
-  UserCheck
+  UserCheck,
+  Radio,
+  ExternalLink
 } from 'lucide-react';
 import { ImpersonationBanner } from './impersonation-banner';
 import { SubscriptionModal } from '../subscription/subscription-modal';
@@ -52,7 +54,9 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     isHydrated,
     isLiveDbReady,
     dbError,
-    refreshLMSData
+    refreshLMSData,
+    liveSessions,
+    isSubscribedToInstructor
   } = useLMS();
 
   const pathname = usePathname();
@@ -60,10 +64,52 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [quickRedeemOpen, setQuickRedeemOpen] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     setMounted(true);
+    const interval = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(interval);
   }, []);
+
+  const studentSubscribedLives =
+    currentUser.role === 'STUDENT'
+      ? liveSessions.filter(l => {
+          const endMs = new Date(l.scheduledAt).getTime() + (l.durationMinutes || 60) * 60000;
+          return endMs > nowMs && isSubscribedToInstructor(l.instructorId, l.subjectId);
+        })
+      : [];
+
+  const imminentLives = studentSubscribedLives.filter(l => {
+    const startMs = new Date(l.scheduledAt).getTime();
+    const diffMs = startMs - nowMs;
+    return diffMs <= 10 * 60 * 1000;
+  });
+
+  useEffect(() => {
+    if (!mounted || currentUser.role !== 'STUDENT' || imminentLives.length === 0) return;
+    imminentLives.forEach(live => {
+      const startMs = new Date(live.scheduledAt).getTime();
+      const diffMin = Math.max(0, Math.ceil((startMs - nowMs) / 60000));
+      const storageKey = `ya7edu_live_notified_${live.id}`;
+      try {
+        if (localStorage.getItem(storageKey)) return;
+        localStorage.setItem(storageKey, '1');
+        if (typeof window !== 'undefined' && 'Notification' in window) {
+          if (Notification.permission === 'granted') {
+            new Notification(`تنبيه لايف: ${live.title}`, {
+              body:
+                diffMin === 0
+                  ? `بدأ لايف ${live.instructorName} الآن على Google Meet!`
+                  : `يبدأ لايف ${live.instructorName} خلال ${diffMin} دقائق!`
+            });
+          } else if (Notification.permission === 'default') {
+            Notification.requestPermission().catch(() => {});
+          }
+        }
+      } catch {}
+    });
+  }, [mounted, currentUser.role, imminentLives, nowMs]);
 
   // شارات التنبيه الحية
   const pendingCoursesCount = courses.filter(c => c.status === 'PENDING_REVIEW').length;
@@ -318,11 +364,15 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                   title="الإشعارات"
                 >
                   <Bell className="w-4 h-4" />
-                  <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-blue-600" />
+                  {(studentSubscribedLives.length > 0 || imminentLives.length > 0) && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-extrabold flex items-center justify-center">
+                      {studentSubscribedLives.length}
+                    </span>
+                  )}
                 </button>
 
                 {notificationsOpen && (
-                  <div className="absolute left-0 mt-2 w-80 rounded-2xl bg-white p-4 shadow-xl border border-slate-200 z-50 text-right animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="absolute left-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-2xl bg-white p-4 shadow-xl border border-slate-200 z-50 text-right animate-in fade-in slide-in-from-top-2 duration-150">
                     <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                       <span className="text-xs font-bold text-slate-900">
                         إشعارات وتنبيهات المنصة
@@ -332,22 +382,58 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                         onClick={() => setNotificationsOpen(false)}
                         className="text-[10px] text-blue-600 font-bold hover:underline"
                       >
-                        تحديد كمقروء
+                        إغلاق
                       </button>
                     </div>
                     <div className="mt-3 space-y-2.5 text-xs">
-                      <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-slate-700">
-                        <p className="font-bold text-blue-800">تم رفع الباب الأول في الفيزياء</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          نشر الأستاذ أحمد سامي محاضرة كيرشوف مع مذكرة الشرح.
-                        </p>
-                      </div>
-                      <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-slate-700">
-                        <p className="font-bold text-amber-800">تذكير بموعد فك حجب الامتحان</p>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          سيتم إتاحة درجات ونموذج إجابة امتحان الفصل الأول قريباً.
-                        </p>
-                      </div>
+                      {studentSubscribedLives.map(live => {
+                        const startMs = new Date(live.scheduledAt).getTime();
+                        const diffMin = Math.round((startMs - nowMs) / 60000);
+                        const isImminent = diffMin <= 10;
+                        return (
+                          <div
+                            key={live.id}
+                            className={`p-2.5 rounded-xl border ${
+                              isImminent
+                                ? 'bg-rose-50 border-rose-300 text-rose-900'
+                                : 'bg-blue-50 border-blue-200 text-slate-700'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className={`font-extrabold ${isImminent ? 'text-rose-700' : 'text-blue-800'}`}>
+                                {diffMin <= 0
+                                  ? `🔴 مباشر الآن: ${live.title}`
+                                  : diffMin <= 10
+                                  ? `🔔 يبدأ خلال ${diffMin} دقائق: ${live.title}`
+                                  : `📺 لايف مجدول: ${live.title}`}
+                              </p>
+                            </div>
+                            <p className="text-[11px] text-slate-600 mt-0.5">
+                              {live.instructorName} —{' '}
+                              {new Date(live.scheduledAt).toLocaleString('ar-EG', {
+                                dateStyle: 'short',
+                                timeStyle: 'short'
+                              })}
+                            </p>
+                            {live.meetUrl && (
+                              <a
+                                href={live.meetUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px]"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                <span>دخول Google Meet</span>
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {studentSubscribedLives.length === 0 && (
+                        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-500 text-center text-[11px]">
+                          لا توجد إشعارات لايفات جديدة حالياً.
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -405,6 +491,46 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
                     >
                       إعادة المحاولة
                     </button>
+                  </div>
+                )}
+                {imminentLives.length > 0 && (
+                  <div className="mb-6 space-y-2">
+                    {imminentLives.map(live => {
+                      const diffMin = Math.max(0, Math.ceil((new Date(live.scheduledAt).getTime() - nowMs) / 60000));
+                      return (
+                        <div
+                          key={live.id}
+                          className="p-4 rounded-2xl bg-gradient-to-r from-rose-600 to-rose-500 text-white shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-white/20 flex items-center justify-center shrink-0 animate-pulse">
+                              <Radio className="w-5 h-5" />
+                            </div>
+                            <div>
+                              <p className="text-xs font-extrabold">
+                                {diffMin === 0
+                                  ? `بدأ لايف ${live.instructorName} الآن!`
+                                  : `تذكير: يبدأ لايف ${live.instructorName} خلال ${diffMin} دقائق!`}
+                              </p>
+                              <p className="text-[11px] text-rose-100 mt-0.5">
+                                {live.title} • {live.subjectName}
+                              </p>
+                            </div>
+                          </div>
+                          {live.meetUrl && (
+                            <a
+                              href={live.meetUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-4 py-2 rounded-xl bg-white text-rose-700 hover:bg-rose-50 font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              <span>دخول اللايف (Google Meet)</span>
+                            </a>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 {children}

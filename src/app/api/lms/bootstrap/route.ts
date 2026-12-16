@@ -137,6 +137,11 @@ export async function GET() {
       take: 50
     });
 
+    // 12. Fetch live sessions (Google Meet)
+    const liveSessions = await prisma.liveSession.findMany({
+      orderBy: { scheduledAt: 'asc' }
+    });
+
     // Format safe users list (strictly role-scoped so guest/student never receives PII)
     const safeUsers = users
       .filter(u => {
@@ -473,7 +478,41 @@ export async function GET() {
               timestamp: log.createdAt.toISOString()
             };
           })
-        : []
+        : [],
+      liveSessions: !authUser
+        ? []
+        : liveSessions
+            .filter(l => {
+              if (isAdmin) return true;
+              if (isInstructor) return l.instructorId === authUser.id;
+              return true;
+            })
+            .map(l => {
+              const hasActiveSub =
+                isAdmin ||
+                (isInstructor && l.instructorId === authUser.id) ||
+                subscriptions.some(
+                  s =>
+                    s.studentId === authUser.id &&
+                    s.instructorId === l.instructorId &&
+                    s.subjectId === l.subjectId &&
+                    s.status === 'ACTIVE'
+                );
+              return {
+                id: l.id,
+                instructorId: l.instructorId,
+                instructorName: l.instructorName,
+                subjectId: l.subjectId,
+                subjectName: l.subjectName,
+                gradeId: l.gradeId as any,
+                title: l.title,
+                description: l.description || undefined,
+                meetUrl: hasActiveSub ? l.meetUrl : '',
+                scheduledAt: l.scheduledAt.toISOString(),
+                durationMinutes: l.durationMinutes,
+                createdAt: l.createdAt.toISOString()
+              };
+            })
     }, {
       headers: {
         'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0'

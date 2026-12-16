@@ -25,7 +25,8 @@ import {
   PlatformConfig,
   InstructorExam,
   StudentExamAttempt,
-  InstructorExamQuestion
+  InstructorExamQuestion,
+  LiveSession
 } from '@/lib/types';
 import {
   mockUsers,
@@ -77,6 +78,17 @@ interface LMSContextType {
   // Subscriptions & Voucher Engine
   subscriptions: TeacherSubscription[];
   vouchers: VoucherCode[];
+  liveSessions: LiveSession[];
+  addLiveSession: (payload: {
+    subjectId?: string;
+    gradeId?: string;
+    title: string;
+    description?: string;
+    meetUrl: string;
+    scheduledAt: string;
+    durationMinutes?: number;
+  }) => Promise<{ success: boolean; liveSession?: LiveSession; error?: string }>;
+  deleteLiveSession: (id: string) => Promise<boolean>;
   isSubscribedToInstructor: (instructorId: string, subjectId: string) => boolean;
   getSubscription: (instructorId: string, subjectId: string) => TeacherSubscription | undefined;
   subscribeWithPayment: (
@@ -237,6 +249,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
   const [transactions, setTransactions] = useState<PlatformTransaction[]>(mockTransactions);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(mockAuditLogs);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(initialPlatformConfig);
+  const [liveSessions, setLiveSessions] = useState<LiveSession[]>([]);
 
   // Dynamic Academic Grades & Subjects (Admin controllable)
   const [academicGrades, setAcademicGrades] = useState<AcademicGrade[]>(mockAcademicGrades);
@@ -321,6 +334,7 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
       if (data.platformConfig) setPlatformConfig(data.platformConfig);
       if (data.studentExamAttempts) setStudentExamAttempts(data.studentExamAttempts);
       if (data.auditLogs && data.auditLogs.length > 0) setAuditLogs(data.auditLogs);
+      if (Array.isArray(data.liveSessions)) setLiveSessions(data.liveSessions);
     } catch (err: any) {
       console.error('LMS live DB bootstrap error:', err);
       setDbError(err?.message || 'تعذر الاتصال بقاعدة البيانات');
@@ -1739,6 +1753,55 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
 
   const replyToReview = () => {};
 
+  const addLiveSession = async (payload: {
+    subjectId?: string;
+    gradeId?: string;
+    title: string;
+    description?: string;
+    meetUrl: string;
+    scheduledAt: string;
+    durationMinutes?: number;
+  }): Promise<{ success: boolean; liveSession?: LiveSession; error?: string }> => {
+    try {
+      const res = await fetch('/api/instructor/lives', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.liveSession) {
+        return { success: false, error: data?.error || 'فشل إضافة اللايف' };
+      }
+      setLiveSessions(prev =>
+        [...prev, data.liveSession].sort(
+          (a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime()
+        )
+      );
+      logAudit('LIVE_SESSION_CREATED', `جدولة لايف جديد: ${data.liveSession.title}`);
+      return { success: true, liveSession: data.liveSession };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'تعذر الاتصال بالخادم' };
+    }
+  };
+
+  const deleteLiveSession = async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/instructor/lives?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        alert(data?.error || 'فشل حذف اللايف');
+        return false;
+      }
+      setLiveSessions(prev => prev.filter(l => l.id !== id));
+      return true;
+    } catch {
+      alert('تعذر الاتصال بالخادم لحذف اللايف');
+      return false;
+    }
+  };
+
   return (
     <LMSContext.Provider
       value={{
@@ -1812,7 +1875,10 @@ export function LMSProvider({ children }: { children: React.ReactNode }) {
         rejectPayout,
         requestInstructorPayout,
         updatePlatformConfig,
-        replyToReview
+        replyToReview,
+        liveSessions,
+        addLiveSession,
+        deleteLiveSession
       }}
     >
       {children}
