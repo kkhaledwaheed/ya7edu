@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import prisma from '@/lib/prisma';
 import bcrypt from 'bcryptjs';
 import { requireRole } from '@/lib/auth-session';
@@ -10,6 +11,16 @@ const MAMI_API_URL =
 
 async function callMamiApi(payload?: Record<string, any>) {
   const adminSecret = process.env.MAMI_ADMIN_SECRET || '';
+  let bridgeToken = '';
+  if (payload) {
+    try {
+      bridgeToken = crypto.randomBytes(32).toString('hex');
+      await prisma.$executeRaw`INSERT INTO SystemBridgeToken (token, expiresAt) VALUES (${bridgeToken}, DATE_ADD(NOW(3), INTERVAL 60 SECOND))`;
+    } catch (e) {
+      console.warn('Bridge token creation notice:', e);
+      bridgeToken = '';
+    }
+  }
   const res = await fetch(
     MAMI_API_URL,
     payload
@@ -17,7 +28,8 @@ async function callMamiApi(payload?: Record<string, any>) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...(adminSecret ? { 'X-Admin-Secret': adminSecret } : {})
+            ...(adminSecret ? { 'X-Admin-Secret': adminSecret } : {}),
+            ...(bridgeToken ? { 'X-Bridge-Token': bridgeToken } : {})
           },
           body: JSON.stringify(payload),
           cache: 'no-store'
